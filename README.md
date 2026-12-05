@@ -9,7 +9,7 @@
 [![MySQL](https://img.shields.io/badge/MySQL-8.0+-blue?style=flat-square&logo=mysql)](https://www.mysql.com/)
 [![Swing](https://img.shields.io/badge/GUI-Java%20Swing%20%26%20AWT-green?style=flat-square)](https://docs.oracle.com/javase/tutorial/uiswing/)
 [![JDBC](https://img.shields.io/badge/Connectivity-JDBC%20Type--4-informational?style=flat-square)](https://docs.oracle.com/javase/tutorial/jdbc/)
-[![Tests](https://img.shields.io/badge/Tests-53%2F53%20Passed-success?style=flat-square)](src/yieldgrid/test/WorkflowVerificationTest.java)
+[![Verification](https://img.shields.io/badge/Verification-Workflow%20Tests-success?style=flat-square)](#-testing--verification)
 [![Security](https://img.shields.io/badge/Security-PBKDF2%20(HMAC--SHA256)-red?style=flat-square)](src/yieldgrid/util/PasswordUtil.java)
 [![Academic Level](https://img.shields.io/badge/Academic%20Level-B.Tech%20CBP%20(OOP%20Java)-purple?style=flat-square)](COURSE_CONCEPT_MAP.md)
 
@@ -218,7 +218,7 @@ YieldGrid/
 │       │   ├── RevenuePanel.java                 # Farmer revenue metrics & CSV audit panel
 │       │   └── ProfilePanel.java                 # Account profile view, edit details & password modal
 │       └── test/
-│           └── WorkflowVerificationTest.java     # Automated test suite (53 tests across 15 domains)
+│           └── WorkflowVerificationTest.java     # Offline assertions and opt-in MySQL workflows
 ├── database/
 │   └── yieldgrid.sql                             # DDL schema definition and seed data script
 ├── lib/
@@ -299,7 +299,7 @@ java -cp "bin;lib/mysql-connector-j-9.2.0.jar" yieldgrid.main.Main
 ```
 
 ### Step 6: Run Automated Verification Tests
-Execute the comprehensive 53-assertion verification suite:
+Run the offline assertions first. For checkout, also run the [disposable MySQL integration checks](#-testing--verification):
 ```powershell
 java -cp "bin;lib/mysql-connector-j-9.2.0.jar" yieldgrid.test.WorkflowVerificationTest
 ```
@@ -384,16 +384,17 @@ YieldGrid uses a normalized 4-table relational schema designed in **Third Normal
 - **`orders`:** Header records capturing transaction totals, order timestamps, fulfillment status, customer IDs, and farmer IDs.
 - **`order_items`:** Line items capturing the exact quantity, historical unit price, and subtotal at the moment of purchase.
 
-### Transactional Guarantees (ACID)
-During checkout, `OrderDAO.placeOrder()` manages the connection explicitly:
-1. `conn.setAutoCommit(false);` begins the transaction block.
-2. Order headers and line items are inserted via batch prepared statements.
-3. Inventory units are decremented using conditional atomic SQL:
-   ```sql
-   UPDATE crops SET quantity = quantity - ? WHERE crop_id = ? AND quantity >= ?;
-   ```
-4. If affected rows equal zero (stock exhausted by concurrent order), a `SQLException` / `InsufficientStockException` is thrown, triggering `conn.rollback()`.
-5. Upon successful execution of all updates, `conn.commit()` finalizes changes and restores auto-commit mode.
+### Checkout transaction
+
+One checkout can create several orders, one per farmer. `OrderDAO.placeOrders()` uses one JDBC connection and commits orders, line items, and inventory together. A stale stock count or unavailable listing cancels the entire checkout, rolls back earlier writes, and leaves the cart intact. A successful checkout clears the cart only after commit.
+
+```sql
+UPDATE crops
+SET available = (quantity > ?), quantity = quantity - ?
+WHERE crop_id = ? AND farmer_id = ? AND available = TRUE AND quantity >= ?;
+```
+
+Each quantity parameter is the requested amount. Availability is calculated before the subtraction because [MySQL evaluates single-table assignments left to right](https://dev.mysql.com/doc/refman/8.4/en/update.html). For example, purchasing three out of five leaves two units for sale; buying the final two removes the listing from the marketplace.
 
 ---
 
@@ -413,106 +414,21 @@ The project comprehensively satisfies the curriculum of **Object Oriented Progra
 
 ## 🧪 Testing & Verification
 
-The automated verification suite (`WorkflowVerificationTest.java`) validates all business logic, security algorithms, and database workflows across 15 focused domains.
+Run `WorkflowVerificationTest` after compiling. Without flags it checks local Java models and utilities without connecting to MySQL.
 
 ```powershell
 java -cp "bin;lib/mysql-connector-j-9.2.0.jar" yieldgrid.test.WorkflowVerificationTest
 ```
 
-### Test Suite Execution Results (53 / 53 Passed)
-```text
-==================================================
-YieldGrid — Course Concept & Workflow Verification
-==================================================
+For database workflows, create a **new, empty** MySQL schema named `yieldgrid_test` on a local test server. Use a separate working directory and point its `config.properties` to that schema. Run the same class using absolute paths to `bin` and the driver JAR:
 
---- 1. Testing Encapsulation & Models ---
-  [PASS] Encapsulated getters return initialized state
-  [PASS] Encapsulated setter updates field properly
-
---- 2. Testing Inheritance & Polymorphism ---
-  [PASS] Subclasses inherit from abstract User base class
-  [PASS] Polymorphic role descriptions dispatched correctly
-  [PASS] Overridden equals() identifies same entity by ID and username
-  [PASS] Overridden hashCode() is consistent with equals()
-
---- 3. Testing Interfaces & Extending Interfaces ---
-  [PASS] Interface constant APPLICATION_NAME is accessible
-  [PASS] Extending interfaces: AdminActions extends DashboardActions
-
---- 4. Testing Java Enum (OrderStatus) ---
-  [PASS] Enum initial state and parser work accurately
-
---- 5. Testing Object Interaction & Cart ---
-  [PASS] CartItem interacts with Crop to compute subtotal (30*5=150)
-  [PASS] Cart tracks item addition
-  [PASS] Cart clears successfully
-
---- 6. Testing Arithmetic & Composition ---
-  [PASS] Order composition and total calculation (120+100=220)
-
---- 7. Testing String Handling & Searching ---
-  [PASS] Case-insensitive substring search works
-
---- 8. Testing Validation & Custom Exceptions ---
-  [PASS] ValidationException thrown for empty credentials
-  [PASS] InsufficientStockException thrown when requesting beyond available stock
-
---- 9. Testing Access Control Rules ---
-  [PASS] Cross-farmer modification blocked by access control
-
---- 10. Testing Password Hashing & Security ---
-  [PASS] PBKDF2 hash formatted correctly with prefix
-  [PASS] Random salt generates distinct hashes for identical passwords
-  [PASS] Password verification succeeds for correct password
-  [PASS] Password verification rejects invalid password
-  [PASS] Legacy SHA-256 hash verified for backward compatibility
-  [PASS] PasswordUtil detects legacy hash requires migration
-  [PASS] PasswordUtil detects PBKDF2 hash does not require migration
-  [PASS] PasswordUtil identifies hashed strings
-
---- 11. Testing Recursion & Method Overloading ---
-  [PASS] Recursion accumulates inventory units accurately (50+30+20=100)
-  [PASS] Recursion base cases: null and out-of-bounds return 0
-
---- 12. Testing Collections Framework ---
-  [PASS] List allows duplicate elements
-  [PASS] Set eliminates duplicate elements
-  [PASS] TreeSet sorts elements natural ordering
-  [PASS] Map stores and retrieves key-value entries
-
---- 13. Testing File I/O (CSV Export, Escaping & Reading) ---
-  [PASS] CSV file created and exists on disk
-  [PASS] BufferedReader read expected CSV lines (1 header + 2 records = 3)
-  [PASS] Formula injection neutralized with leading quote
-  [PASS] Internal quotes escaped per RFC 4180
-
---- 14. Testing Multithreading & Synchronization ---
-  [PASS] Multithreading bounded producer-consumer processes all 3 items safely
-
---- 15. Testing Live Database Workflows & Transactions ---
-  [PASS] Live MySQL connection successfully established
-  [PASS] Admin authenticated successfully
-  [PASS] AdminService grants access to authenticated AdminUser
-  [PASS] AdminService blocks non-admin user
-  [PASS] System metrics retrieved from database
-  [PASS] Profile updated via authService
-  [PASS] Updated profile persistently saved in MySQL
-  [PASS] New user registered in database
-  [PASS] Duplicate username rejected with ValidationException
-  [PASS] Admin deactivates non-admin account
-  [PASS] Deactivated account blocked from logging in
-  [PASS] Safety safeguard prevents deactivating the last active administrator
-  [PASS] Produce catalog loaded from database
-  [PASS] Order placed via atomic transaction
-  [PASS] Inventory quantity decremented safely in MySQL
-  [PASS] Farmer revenue calculated successfully
-  [PASS] Test data cleanly isolated and cleaned up from MySQL
-==================================================
-TEST SUMMARY:
-Tests Passed: 53
-Tests Failed: 0
-==================================================
+```powershell
+java -cp "C:\path\to\Java_CBP\bin;C:\path\to\Java_CBP\lib\mysql-connector-j-9.2.0.jar" yieldgrid.test.WorkflowVerificationTest --with-db
 ```
+
+On Linux or macOS, use `:` instead of `;` between the two classpath entries. The live suite initializes demo tables and writes temporary test data. Never point it at a database containing real records. The `--with-db` run fails if MySQL is unreachable or the selected schema is not `yieldgrid_test`.
+
+Checkout coverage includes partial stock, sold-out stock, hidden listings, and rollback when the second farmer's item becomes short of stock. It also checks that retry creates exactly one order per farmer.
 
 ---
 
@@ -557,6 +473,8 @@ This project was developed by the following student team as a Course-Based Proje
 ---
 
 ## 📄 Documentation Links & Acknowledgements
+
+- [Companion YieldGrid design repository](https://github.com/ysathyasai/SAD_CBP): editable UML assets and the Systems Analysis & Design deliverables.
 
 - 📖 **Project Report (PDF, 42 Pages):** [YieldGrid_CBP_Project_Report.pdf](YieldGrid_CBP_Project_Report.pdf)
 - 📝 **Project Report (Word DOCX):** [YieldGrid_CBP_Project_Report.docx](YieldGrid_CBP_Project_Report.docx)
