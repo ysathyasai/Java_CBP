@@ -6,6 +6,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.List;
 import yieldgrid.database.DBConnection;
 import yieldgrid.model.Order;
 import yieldgrid.model.OrderItem;
@@ -23,98 +24,101 @@ import yieldgrid.model.OrderStatus;
 
 public class OrderDAO {
 
-    // JDBC TRANSACTION CONCEPT:
-    // Creates the order record, line items, and updates crop inventory within a single atomic transaction
     public boolean placeOrder(Order order) throws SQLException {
-        String insertOrderSql = "INSERT INTO orders (customer_id, farmer_id, total_amount, status) VALUES (?, ?, ?, ?);";
-        String insertItemSql = "INSERT INTO order_items (order_id, crop_id, quantity, unit_price, subtotal) VALUES (?, ?, ?, ?, ?);";
-        String updateStockSql = "UPDATE crops SET quantity = quantity - ?, available = (quantity - ?) > 0 WHERE crop_id = ? AND quantity >= ?;";
+        return placeOrders(List.of(order));
+    }
 
-        Connection conn = null;
-        try {
-            conn = DBConnection.getConnection();
-            // JDBC CONCEPT: Begin Transaction
-            conn.setAutoCommit(false);
+    /**
+     * Persists every farmer's order and inventory adjustment in one checkout transaction.
+     * Returns false if a listing no longer has enough stock or is not available for sale.
+     */
+    public boolean placeOrders(List<Order> orders) throws SQLException {
+        if (orders.isEmpty()) {
+            return false;
+        }
+        String insertOrderSql = "INSERT INTO orders (customer_id, farmer_id, total_amount, status) VALUES (?, ?, ?, ?)";
+        String insertItemSql = "INSERT INTO order_items (order_id, crop_id, quantity, unit_price, subtotal) VALUES (?, ?, ?, ?, ?)";
+        // MySQL evaluates single-table SET assignments left to right. Compare
+        // against the old quantity before assigning its decremented value.
+        String updateStockSql = "UPDATE crops SET available = (quantity > ?), quantity = quantity - ? "
+                + "WHERE crop_id = ? AND farmer_id = ? AND available = TRUE AND quantity >= ?";
 
-            // 1. Insert Order Header
-            int orderId;
-            try (PreparedStatement pstmt = conn.prepareStatement(insertOrderSql, Statement.RETURN_GENERATED_KEYS)) {
-                pstmt.setInt(1, order.getCustomerId());
-                pstmt.setInt(2, order.getFarmerId());
-                pstmt.setDouble(3, order.getTotalAmount());
-                pstmt.setString(4, order.getStatus().name());
+        List<Integer> orderIds = new ArrayList<>();
+        try (Connection connection = DBConnection.getConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                try (PreparedStatement header = connection.prepareStatement(insertOrderSql, Statement.RETURN_GENERATED_KEYS);
+                     PreparedStatement line = connection.prepareStatement(insertItemSql);
+                     PreparedStatement stock = connection.prepareStatement(updateStockSql)) {
+                    for (Order order : orders) {
+                        if (order.getItems().isEmpty()) {
+                            throw new SQLException("An order must contain at least one item.");
+                        }
+                        int orderId = insertOrder(header, order);
+                        for (OrderItem item : order.getItems()) {
+                            int quantity = item.getQuantity();
+                            if (quantity <= 0) {
+                                throw new SQLException("Order quantity must be positive.");
+                            }
+                            stock.setInt(1, quantity);
+                            stock.setInt(2, quantity);
+                            stock.setInt(3, item.getCropId());
+                            stock.setInt(4, order.getFarmerId());
+                            stock.setInt(5, quantity);
+                            if (stock.executeUpdate() != 1) {
+                                connection.rollback();
+                                return false;
+                            }
 
-                int affected = pstmt.executeUpdate();
-                if (affected == 0) {
-                    conn.rollback();
-                    return false;
-                }
-
-                try (ResultSet rs = pstmt.getGeneratedKeys()) {
-                    if (rs.next()) {
-                        orderId = rs.getInt(1);
-                        order.setOrderId(orderId);
-                    } else {
-                        conn.rollback();
-                        return false;
+                            // Lock the crop via the stock update before creating the FK reference.
+                            line.setInt(1, orderId);
+                            line.setInt(2, item.getCropId());
+                            line.setInt(3, quantity);
+                            line.setDouble(4, item.getUnitPrice());
+                            line.setDouble(5, item.getSubtotal());
+                            if (line.executeUpdate() != 1) {
+                                throw new SQLException("Failed to save an order item.");
+                            }
+                        }
+                        orderIds.add(orderId);
                     }
                 }
-            }
-
-            // 2. Insert Order Items & Deduct Inventory Stock
-            try (PreparedStatement itemPstmt = conn.prepareStatement(insertItemSql);
-                 PreparedStatement stockPstmt = conn.prepareStatement(updateStockSql)) {
-
-                // JAVA COLLECTIONS: ArrayList iteration
-                for (OrderItem item : order.getItems()) {
-                    item.setOrderId(orderId);
-
-                    // Insert line item
-                    itemPstmt.setInt(1, orderId);
-                    itemPstmt.setInt(2, item.getCropId());
-                    itemPstmt.setInt(3, item.getQuantity());
-                    itemPstmt.setDouble(4, item.getUnitPrice());
-                    itemPstmt.setDouble(5, item.getSubtotal());
-                    itemPstmt.executeUpdate();
-
-                    // Deduct stock safely with conditional check to prevent negative inventory
-                    stockPstmt.setInt(1, item.getQuantity());
-                    stockPstmt.setInt(2, item.getQuantity());
-                    stockPstmt.setInt(3, item.getCropId());
-                    stockPstmt.setInt(4, item.getQuantity());
-
-                    int stockUpdated = stockPstmt.executeUpdate();
-                    if (stockUpdated == 0) {
-                        // Insufficient stock occurred concurrently
-                        conn.rollback();
-                        return false;
-                    }
-                }
-            }
-
-            // JDBC CONCEPT: Commit Transaction
-            conn.commit();
-            return true;
-
-        } catch (SQLException e) {
-            if (conn != null) {
+                connection.commit();
+            } catch (SQLException | RuntimeException failure) {
                 try {
-                    // JDBC CONCEPT: Rollback on Error
-                    conn.rollback();
-                } catch (SQLException ex) {
-                    System.err.println("Rollback error: " + ex.getMessage());
+                    connection.rollback();
+                } catch (SQLException rollbackFailure) {
+                    failure.addSuppressed(rollbackFailure);
                 }
+                throw failure;
             }
-            throw e;
-        } finally {
-            if (conn != null) {
-                try {
-                    conn.setAutoCommit(true);
-                    conn.close();
-                } catch (SQLException e) {
-                    System.err.println("Connection close error: " + e.getMessage());
-                }
+        }
+
+        // Do not expose order IDs for rows that have not been committed.
+        for (int i = 0; i < orders.size(); i++) {
+            Order order = orders.get(i);
+            int orderId = orderIds.get(i);
+            order.setOrderId(orderId);
+            for (OrderItem item : order.getItems()) {
+                item.setOrderId(orderId);
             }
+        }
+        return true;
+    }
+
+    private int insertOrder(PreparedStatement header, Order order) throws SQLException {
+        header.setInt(1, order.getCustomerId());
+        header.setInt(2, order.getFarmerId());
+        header.setDouble(3, order.getTotalAmount());
+        header.setString(4, order.getStatus().name());
+        if (header.executeUpdate() != 1) {
+            throw new SQLException("Failed to create an order.");
+        }
+        try (ResultSet keys = header.getGeneratedKeys()) {
+            if (!keys.next()) {
+                throw new SQLException("MySQL did not return the new order ID.");
+            }
+            return keys.getInt(1);
         }
     }
 

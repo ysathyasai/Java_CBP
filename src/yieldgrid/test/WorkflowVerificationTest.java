@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import yieldgrid.dao.AdminDAO;
 import yieldgrid.dao.CropDAO;
+import yieldgrid.dao.OrderDAO;
 import yieldgrid.dao.UserDAO;
 import yieldgrid.database.DBConnection;
 import yieldgrid.exception.AuthenticationException;
@@ -53,6 +54,11 @@ public class WorkflowVerificationTest {
     private static int testsFailed = 0;
 
     public static void main(String[] args) {
+        boolean withDatabase = args.length == 1 && "--with-db".equals(args[0]);
+        if (args.length != 0 && !withDatabase) {
+            System.err.println("Usage: WorkflowVerificationTest [--with-db]");
+            System.exit(2);
+        }
         System.out.println("==================================================");
         System.out.println("YieldGrid — Course Concept & Workflow Verification");
         System.out.println("==================================================");
@@ -71,7 +77,11 @@ public class WorkflowVerificationTest {
         testCollectionsFramework();
         testFileIoCsvExport();
         testMultithreading();
-        testDatabaseConnectivityAndLiveWorkflows();
+        if (withDatabase) {
+            testDatabaseConnectivityAndLiveWorkflows();
+        } else {
+            System.out.println("  [NOTICE] MySQL workflows not requested. Use --with-db with a disposable yieldgrid_test schema.");
+        }
 
         System.out.println("==================================================");
         System.out.println("TEST SUMMARY:");
@@ -309,13 +319,12 @@ public class WorkflowVerificationTest {
     // 15. Live Database Workflows & Admin Management
     private static void testDatabaseConnectivityAndLiveWorkflows() {
         System.out.println("\n--- 15. Testing Live Database Workflows & Transactions ---");
-        if (!DBConnection.testConnection()) {
-            System.out.println("  [NOTICE] MySQL is offline. Skipping live DB integration workflows.");
-            return;
-        }
-
         try (Connection conn = DBConnection.getConnection()) {
-            assertTrue("Live MySQL connection successfully established", conn != null && !conn.isClosed());
+            if (!"yieldgrid_test".equals(conn.getCatalog())) {
+                assertTrue("Live workflows require the disposable yieldgrid_test schema", false);
+                return;
+            }
+            assertTrue("Live MySQL connection uses the disposable test schema", !conn.isClosed());
             DBConnection.initializeDatabaseTables();
 
             UserDAO userDAO = new UserDAO();
@@ -423,6 +432,8 @@ public class WorkflowVerificationTest {
             RevenueService revenueService = new RevenueService();
             assertTrue("Farmer revenue calculated successfully", revenueService.calculateFarmerRevenue(cropToBuy.getFarmerId()) >= 0.0);
 
+            testCheckoutStockAndRollback(conn, regUser.getUserId());
+
             // Cleanup & Restore Test State
             authService.updateProfile(admin, "System Administrator", "YieldGrid HQ, Vijayawada - Ph: 9876543000");
             cropToBuy.setQuantity(initialStock);
@@ -446,4 +457,107 @@ public class WorkflowVerificationTest {
             assertTrue("Database integration test error: " + e.getMessage(), false);
         }
     }
+    private static void testCheckoutStockAndRollback(Connection conn, int customerId) throws Exception {
+        CropDAO catalog = new CropDAO();
+        OrderDAO orders = new OrderDAO();
+        OrderService checkout = new OrderService(orders, catalog);
+        String suffix = Long.toUnsignedString(System.nanoTime());
+        List<Crop> fixtures = List.of(
+                new Crop(0, 2, "", "Stock checkout " + suffix, "", 5, 10.0, true),
+                new Crop(0, 2, "", "Hidden checkout " + suffix, "", 5, 10.0, false),
+                new Crop(0, 3, "", "Other farmer checkout " + suffix, "", 5, 10.0, true));
+        try {
+            for (Crop fixture : fixtures) {
+                if (!catalog.addCrop(fixture) || fixture.getCropId() <= 0) {
+                    throw new SQLException("Failed to create checkout fixture.");
+                }
+            }
+            Crop first = fixtures.get(0);
+            Crop hidden = fixtures.get(1);
+            Crop second = fixtures.get(2);
+
+            Order partialOrder = fixtureOrder(customerId, first, 3);
+            assertTrue("Buying three from five creates an order", orders.placeOrder(partialOrder) && partialOrder.getOrderId() > 0);
+            Crop remaining = catalog.getCropById(first.getCropId());
+            assertTrue("Two remaining units stay marked available", remaining.getQuantity() == 2 && remaining.isAvailable());
+            assertTrue("Listing with remaining stock stays on the marketplace", appearsInMarketplace(catalog, first));
+
+            assertTrue("Buying the final two units succeeds", orders.placeOrder(fixtureOrder(customerId, first, 2)));
+            Crop soldOut = catalog.getCropById(first.getCropId());
+            assertTrue("Sold-out crop has zero stock and is unavailable", soldOut.getQuantity() == 0 && !soldOut.isAvailable());
+            assertTrue("Sold-out crop is absent from the marketplace", !appearsInMarketplace(catalog, first));
+
+            Order hiddenOrder = fixtureOrder(customerId, hidden, 1);
+            int beforeHidden = orders.getOrdersByCustomer(customerId).size();
+            assertTrue("A manually hidden crop cannot be purchased", !orders.placeOrder(hiddenOrder));
+            Crop stillHidden = catalog.getCropById(hidden.getCropId());
+            assertTrue("A hidden row stays hidden and its stock is unchanged", !stillHidden.isAvailable() && stillHidden.getQuantity() == 5);
+            assertTrue("The rejected order has no committed row or assigned order ID",
+                    orders.getOrdersByCustomer(customerId).size() == beforeHidden && hiddenOrder.getOrderId() == 0);
+
+            // Simulate another purchase after the last preflight read, before checkout writes.
+            first.setQuantity(5);
+            first.setAvailable(true);
+            catalog.updateCrop(first);
+            CropDAO competingCatalog = new CropDAO() {
+                @Override
+                public Crop getCropById(int cropId) throws SQLException {
+                    Crop snapshot = super.getCropById(cropId);
+                    if (cropId == second.getCropId()) {
+                        Crop afterOtherPurchase = catalog.getCropById(cropId);
+                        afterOtherPurchase.setQuantity(1);
+                        catalog.updateCrop(afterOtherPurchase);
+                    }
+                    return snapshot;
+                }
+            };
+            OrderService racingCheckout = new OrderService(orders, competingCatalog);
+            racingCheckout.addToCart(first, 2);
+            racingCheckout.addToCart(second, 2);
+            int beforeRace = orders.getOrdersByCustomer(customerId).size();
+            boolean raceRejected = false;
+            try {
+                racingCheckout.placeOrdersFromCart(customerId);
+            } catch (InsufficientStockException | SQLException expected) {
+                raceRejected = true;
+            }
+            assertTrue("Late stock change fails the entire checkout", raceRejected);
+            assertTrue("Late failure leaves no new order for either farmer", orders.getOrdersByCustomer(customerId).size() == beforeRace);
+            assertTrue("Late failure rolls back the earlier stock change", catalog.getCropById(first.getCropId()).getQuantity() == 5);
+            assertTrue("Only the simulated competing stock change remains", catalog.getCropById(second.getCropId()).getQuantity() == 1);
+            assertTrue("Failed checkout preserves both cart items", SessionManager.getActiveCart().size() == 2);
+
+            second.setQuantity(5);
+            catalog.updateCrop(second);
+            List<Order> committed = checkout.placeOrdersFromCart(customerId);
+            assertTrue("Retry commits exactly one complete order per farmer", committed.size() == 2
+                    && committed.stream().allMatch(order -> order.getOrderId() > 0)
+                    && orders.getOrdersByCustomer(customerId).size() == beforeRace + 2);
+            assertTrue("Retry deducts stock exactly once for both farmers",
+                    catalog.getCropById(first.getCropId()).getQuantity() == 3
+                    && catalog.getCropById(second.getCropId()).getQuantity() == 3);
+            assertTrue("Successful checkout clears the cart", SessionManager.getActiveCart().isEmpty());
+        } finally {
+            SessionManager.clearCart();
+            try (PreparedStatement remove = conn.prepareStatement("DELETE FROM crops WHERE crop_id = ?")) {
+                for (Crop fixture : fixtures) {
+                    if (fixture.getCropId() > 0) {
+                        remove.setInt(1, fixture.getCropId());
+                        remove.executeUpdate();
+                    }
+                }
+            }
+        }
+    }
+
+    private static Order fixtureOrder(int customerId, Crop crop, int quantity) {
+        Order order = new Order(customerId, crop.getFarmerId(), OrderStatus.PENDING);
+        order.addItem(new OrderItem(crop.getCropId(), crop.getCropName(), quantity, crop.getPrice()));
+        return order;
+    }
+
+    private static boolean appearsInMarketplace(CropDAO catalog, Crop crop) throws SQLException {
+        return catalog.getAllAvailableCrops().stream().anyMatch(row -> row.getCropId() == crop.getCropId());
+    }
+
 }

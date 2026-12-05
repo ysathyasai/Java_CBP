@@ -2,9 +2,10 @@ package yieldgrid.service;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import yieldgrid.dao.CropDAO;
 import yieldgrid.dao.OrderDAO;
 import yieldgrid.exception.InsufficientStockException;
@@ -136,19 +137,20 @@ public class OrderService {
             }
         }
 
-        // 2. Group cart items by Farmer ID (Each order corresponds to one farmer)
-        Map<Integer, List<CartItem>> itemsByFarmer = new HashMap<>();
+        // 2. Group by farmer in a consistent order across concurrent checkouts.
+        Map<Integer, List<CartItem>> itemsByFarmer = new TreeMap<>();
         for (CartItem item : cart) {
             int farmerId = item.getCrop().getFarmerId();
             itemsByFarmer.computeIfAbsent(farmerId, k -> new ArrayList<>()).add(item);
         }
 
-        List<Order> placedOrders = new ArrayList<>();
+        List<Order> orders = new ArrayList<>();
 
-        // 3. Create and persist an Order for each farmer
+        // 3. Prepare every farmer order before the first database write.
         for (Map.Entry<Integer, List<CartItem>> entry : itemsByFarmer.entrySet()) {
             int farmerId = entry.getKey();
             List<CartItem> farmerItems = entry.getValue();
+            farmerItems.sort(Comparator.comparingInt(item -> item.getCrop().getCropId()));
 
             // JAVA ENUM: Initial order state is PENDING
             Order order = new Order(customerId, farmerId, OrderStatus.PENDING);
@@ -164,17 +166,15 @@ public class OrderService {
                 order.addItem(orderItem);
             }
 
-            // Persist order and decrement stock atomically in DB
-            boolean success = orderDAO.placeOrder(order);
-            if (!success) {
-                throw new SQLException("Failed to place order for farmer ID: " + farmerId);
-            }
-            placedOrders.add(order);
+            orders.add(order);
         }
 
-        // 4. Clear the cart after successful order placement
+        // 4. Commit the entire checkout or leave the cart intact for review.
+        if (!orderDAO.placeOrders(orders)) {
+            throw new InsufficientStockException("A cart item is no longer available in the requested quantity. Review your cart and try again.");
+        }
         SessionManager.clearCart();
-        return placedOrders;
+        return orders;
     }
 
     // CRUD: READ
