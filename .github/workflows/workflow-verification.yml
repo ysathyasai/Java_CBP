@@ -53,5 +53,5 @@ jobs:
         shell: pwsh
         run: |
           $target = Join-Path $env:RUNNER_TEMP 'yieldgrid-classes'
-          java '-Djava.awt.headless=true' -cp $target yieldgrid.test.WorkflowVerificationTest
+          java '-Djava.awt.headless=true' '-Dfile.encoding=windows-1252' -cp $target yieldgrid.test.WorkflowVerificationTest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

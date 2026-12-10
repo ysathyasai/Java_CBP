@@ -7,6 +7,7 @@ import java.io.FileReader;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import yieldgrid.model.Order;
 import yieldgrid.model.OrderItem;
@@ -49,7 +50,7 @@ public class DataExporter {
         }
         ensureParentDirectory(targetFile);
 
-        try (PrintWriter writer = new PrintWriter(new BufferedWriter(new FileWriter(targetFile)))) {
+        try (PrintWriter writer = new PrintWriter(new BufferedWriter(new FileWriter(targetFile, StandardCharsets.UTF_8)))) {
             writer.println("User ID,Full Name,Username,Role,Account Status,Contact Information");
             if (users != null) {
                 for (User u : users) {
@@ -77,7 +78,7 @@ public class DataExporter {
         }
         ensureParentDirectory(targetFile);
 
-        try (PrintWriter writer = new PrintWriter(new BufferedWriter(new FileWriter(targetFile)))) {
+        try (PrintWriter writer = new PrintWriter(new BufferedWriter(new FileWriter(targetFile, StandardCharsets.UTF_8)))) {
             writer.println("Order ID,Customer ID,Customer Name,Farmer ID,Farmer Name,Order Date,Total Amount (INR),Status,Items Summary");
             if (orders != null) {
                 for (Order o : orders) {
@@ -116,7 +117,7 @@ public class DataExporter {
             return 0;
         }
         int count = 0;
-        try (BufferedReader reader = new BufferedReader(new FileReader(csvFile))) {
+        try (BufferedReader reader = new BufferedReader(new FileReader(csvFile, StandardCharsets.UTF_8))) {
             while (reader.readLine() != null) {
                 count++;
             }
