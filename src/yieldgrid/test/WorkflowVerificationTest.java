@@ -2,6 +2,7 @@ package yieldgrid.test;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.event.KeyEvent;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -404,10 +405,11 @@ public class WorkflowVerificationTest {
     private static void testMarketplaceDocumentEdits() {
         Crop rice = new Crop(11, 1, "A Farm", "Rice", "", 5, 12.0, true);
         Crop peas = new Crop(12, 1, "B Farm", "Peas", "", 3, 9.0, true);
+        ArrayList<Crop> available = new ArrayList<>(List.of(rice, peas));
         CropService catalog = new CropService() {
             @Override
             public ArrayList<Crop> getAllAvailableCrops() {
-                return new ArrayList<>(List.of(rice, peas));
+                return new ArrayList<>(available);
             }
         };
         try {
@@ -417,6 +419,13 @@ public class WorkflowVerificationTest {
                 JTable table = findComponent(panel, JTable.class, c -> true);
                 JButton clear = findComponent(panel, JButton.class, c -> "Clear".equals(c.getText()));
                 assertTrue("Marketplace starts with the complete available fixture", table.getRowCount() == 2);
+                JLabel searchLabel = findComponent(panel, JLabel.class, c -> "Search Produce:".equals(c.getText()));
+                assertTrue("Marketplace labels the search field and provides a keyboard mnemonic",
+                        searchLabel.getLabelFor() == search && searchLabel.getDisplayedMnemonic() == KeyEvent.VK_S
+                        && "Search by crop, description, or farmer.".equals(
+                                search.getAccessibleContext().getAccessibleDescription()));
+                assertTrue("Marketplace shows the initial number of results",
+                        findComponent(panel, JLabel.class, c -> "Showing 2 of 2 crops".equals(c.getText())) != null);
                 table.setRowSelectionInterval(0, 0);
                 try {
                     search.getDocument().insertString(0, "pe", null);
@@ -424,12 +433,25 @@ public class WorkflowVerificationTest {
                             table.getRowCount() == 1 && Integer.valueOf(12).equals(table.getValueAt(0, 0)));
                     assertTrue("Marketplace does not retain a selection for a filtered-out crop",
                             table.getSelectedRow() == -1);
+                    assertTrue("Marketplace reports the narrowed result count",
+                            findComponent(panel, JLabel.class, c -> "Showing 1 of 2 crops".equals(c.getText())) != null);
                     search.getDocument().remove(0, search.getDocument().getLength());
                     assertTrue("Marketplace document removal restores available results", table.getRowCount() == 2);
-                    search.setText("rice");
+                    search.setText("no matching crop");
+                    assertTrue("Marketplace distinguishes no matches from unavailable crops",
+                            table.getRowCount() == 0
+                            && findComponent(panel, JLabel.class,
+                                    c -> "No crops match your search.".equals(c.getText())) != null);
                     clear.doClick(0);
                     assertTrue("Marketplace Clear restores available results from the document",
                             search.getText().isEmpty() && table.getRowCount() == 2);
+                    assertTrue("Marketplace Clear restores the result count",
+                            findComponent(panel, JLabel.class, c -> "Showing 2 of 2 crops".equals(c.getText())) != null);
+                    available.clear();
+                    panel.loadAvailableCrops();
+                    assertTrue("Marketplace reports when the available catalog is empty",
+                            table.getRowCount() == 0 && findComponent(panel, JLabel.class,
+                                    c -> "No crops are currently available.".equals(c.getText())) != null);
                 } catch (BadLocationException e) {
                     throw new AssertionError("Unexpected invalid fixture document offset", e);
                 }

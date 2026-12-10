@@ -5,6 +5,7 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
+import java.awt.event.KeyEvent;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.function.Predicate;
@@ -48,6 +49,7 @@ public class CropBrowsePanel extends JPanel {
     private JTable catalogTable;
     private DefaultTableModel tableModel;
     private JTextField txtSearch;
+    private JLabel lblSearchResults;
     private JSpinner spinQuantity;
     private JButton btnAddToCart;
     private JButton btnRefresh;
@@ -89,6 +91,9 @@ public class CropBrowsePanel extends JPanel {
         // STRING HANDLING: Search input field
         txtSearch = new JTextField(18);
         txtSearch.setFont(UITheme.FONT_REGULAR);
+        lblSearch.setLabelFor(txtSearch);
+        lblSearch.setDisplayedMnemonic(KeyEvent.VK_S);
+        txtSearch.getAccessibleContext().setAccessibleDescription("Search by crop, description, or farmer.");
         searchPanel.add(txtSearch);
 
         JButton btnClearSearch = UITheme.createSecondaryButton("Clear");
@@ -99,6 +104,11 @@ public class CropBrowsePanel extends JPanel {
         btnRefresh = UITheme.createSecondaryButton("Refresh Marketplace");
         topBar.add(btnRefresh, BorderLayout.EAST);
 
+        lblSearchResults = new JLabel(" ");
+        lblSearchResults.setFont(UITheme.FONT_REGULAR);
+        lblSearchResults.setForeground(UITheme.COLOR_TEXT_MUTED);
+        lblSearchResults.setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 0));
+        topBar.add(lblSearchResults, BorderLayout.SOUTH);
         add(topBar, BorderLayout.NORTH);
 
         // CENTER: JTable of Available Crops
@@ -208,6 +218,14 @@ public class CropBrowsePanel extends JPanel {
                 };
                 tableModel.addRow(row);
             }
+        }
+
+        if (allAvailableCrops.isEmpty()) {
+            lblSearchResults.setText("No crops are currently available.");
+        } else if (filteredCrops.isEmpty()) {
+            lblSearchResults.setText("No crops match your search.");
+        } else {
+            lblSearchResults.setText("Showing " + filteredCrops.size() + " of " + allAvailableCrops.size() + " crops");
         }
     }
 
