@@ -414,7 +414,17 @@ The project comprehensively satisfies the curriculum of **Object Oriented Progra
 
 ## 🧪 Testing & Verification
 
-The offline suite needs only JDK 17 or later. It does not connect to MySQL or need the Connector/J JAR. From the repository root, compile and run it in PowerShell:
+The offline suite needs only JDK 17 or later. It does not connect to MySQL or need the Connector/J JAR.
+
+On Linux or macOS, from the repository root:
+
+```sh
+sh verify-offline.sh
+```
+
+The script also works when invoked by path from a different directory. It uses a temporary build directory and removes it on exit.
+
+On Windows, from the repository root in PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Path bin -Force | Out-Null
@@ -424,7 +434,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Compilation failed' }
 java '-Djava.awt.headless=true' -cp bin yieldgrid.test.WorkflowVerificationTest
 ```
 
-GitHub Actions runs these offline checks on Linux and Windows using Java 17. The database workflows below are separate and are not run by this job.
+GitHub Actions runs the script on Linux and the PowerShell checks on Windows using Java 17. The database workflows below are separate and are not run by this job.
 
 For database workflows, create a **new, empty** MySQL schema named `yieldgrid_test` on a local test server. Use a separate working directory and point its `config.properties` to that schema. Run the same class using absolute paths to `bin` and the driver JAR:
 

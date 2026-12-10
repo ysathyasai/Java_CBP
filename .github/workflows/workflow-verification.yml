@@ -26,6 +26,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /src/
+            /verify-offline.sh
       - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
         with:
           distribution: temurin
@@ -40,6 +41,7 @@ jobs:
             throw 'Expected source-only checkout without database configuration or JDBC dependencies'
           }
       - name: Compile Java 17 sources
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $target = Join-Path $env:RUNNER_TEMP 'yieldgrid-classes'
@@ -50,8 +52,15 @@ jobs:
           javac --release 17 -encoding UTF-8 -d $target @sources
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run headless tests without MySQL
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $target = Join-Path $env:RUNNER_TEMP 'yieldgrid-classes'
           java '-Djava.awt.headless=true' '-Dfile.encoding=windows-1252' -cp $target yieldgrid.test.WorkflowVerificationTest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run local offline verifier on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          sh "$GITHUB_WORKSPACE/verify-offline.sh"
