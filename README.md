@@ -434,7 +434,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Compilation failed' }
 java '-Djava.awt.headless=true' -cp bin yieldgrid.test.WorkflowVerificationTest
 ```
 
-GitHub Actions runs the script on Linux and the PowerShell checks on Windows using Java 17. The database workflows below are separate and are not run by this job.
+GitHub Actions runs the offline checks on Linux and Windows using Java 17. A separate Ubuntu job uses a fresh MySQL 8.4 container and a test-only account to verify checkout rollback and retry. It does not use application settings or a deployed database.
 
 For database workflows, use a **fresh, disposable MySQL server**, not an existing server with a schema of the same name. Create an empty schema named `yieldgrid_test` and a dedicated test account. In a separate working directory, create a test-only properties file (for example, `yieldgrid-verification.properties`) with `db.url`, `db.username` and `db.password`. Use `jdbc:mysql://127.0.0.1:PORT/yieldgrid_test`, replacing `PORT` with the local server port. Do not reuse the application's `config.properties` or commit the test file. Run the same class using absolute paths to `bin` and the driver JAR:
 
