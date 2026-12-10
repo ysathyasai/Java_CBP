@@ -90,7 +90,8 @@ public class MultithreadingDemo {
     }
 
     /**
-     * Executes the producer-consumer simulation and returns processed item count.
+     * Waits for both workers and returns their completed item count.
+     * An interrupted caller cancels the workers and receives the count so far.
      */
     public static int runSimulation(int itemCount) {
         BoundedBuffer buffer = new BoundedBuffer(2);
@@ -108,13 +109,31 @@ public class MultithreadingDemo {
         producer.start();
 
         try {
-            producer.join(2000);
-            consumer.join(2000);
+            producer.join();
+            consumer.join();
         } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+            producer.interrupt();
+            consumer.interrupt();
+            try {
+                joinAfterCancellation(producer);
+                joinAfterCancellation(consumer);
+            } finally {
+                Thread.currentThread().interrupt();
+            }
         }
 
         return consumer.getProcessed();
+    }
+
+    private static void joinAfterCancellation(Thread worker) {
+        while (true) {
+            try {
+                worker.join();
+                return;
+            } catch (InterruptedException ignored) {
+                // The caller restores the interrupt after both workers stop.
+            }
+        }
     }
 
     public static void main(String[] args) {
