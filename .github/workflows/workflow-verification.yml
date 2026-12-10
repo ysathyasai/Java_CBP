@@ -27,6 +27,7 @@ jobs:
           sparse-checkout: |
             /src/
             /verify-offline.sh
+            /compile.bat
       - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
         with:
           distribution: temurin
@@ -64,3 +65,43 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           sh "$GITHUB_WORKSPACE/verify-offline.sh"
+      - name: Check Windows batch build preserves last good output
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $case = Join-Path $env:RUNNER_TEMP ('YieldGrid build fixture ' + [guid]::NewGuid().ToString('N'))
+          $outside = Join-Path $case 'outside checkout'
+          New-Item -ItemType Directory -Path $outside -Force | Out-Null
+          $fixture = Join-Path $case 'checkout with spaces'
+          New-Item -ItemType Directory -Path $fixture | Out-Null
+          Copy-Item -Path src, compile.bat -Destination $fixture -Recurse
+          $batch = Join-Path $fixture 'compile.bat'
+          $main = Join-Path $fixture 'bin/yieldgrid/main/Main.class'
+          $marker = Join-Path $fixture 'bin/old-build-marker.txt'
+          $badSource = Join-Path $fixture 'src/yieldgrid/test/BrokenFixture.java'
+          Push-Location $outside
+          try {
+            & $batch --no-pause
+            if ($LASTEXITCODE -ne 0 -or !(Test-Path $main) -or (Test-Path 'bin')) {
+              throw 'Batch compilation from outside the checkout did not publish bin correctly'
+            }
+            $before = (Get-FileHash $main).Hash
+            Set-Content -LiteralPath $marker -Value 'Last good build' -Encoding ascii
+            Set-Content -LiteralPath $badSource -Value 'public class BrokenFixture { invalid Java }' -Encoding ascii
+            & $batch --no-pause
+            if ($LASTEXITCODE -ne 1 -or !(Test-Path $main) -or (Get-FileHash $main).Hash -ne $before -or !(Test-Path $marker)) {
+              throw 'Failed compilation did not keep the old build and return the compiler exit code'
+            }
+            Write-Output 'Windows batch keeps the prior build after a compiler error.'
+            Remove-Item -LiteralPath $badSource
+            & $batch --no-pause
+            $stale = @(Get-ChildItem -LiteralPath $fixture | Where-Object Name -Match '^bin\.(stage|previous)\.')
+            if ($LASTEXITCODE -ne 0 -or !(Test-Path $main) -or (Test-Path $marker) -or $stale.Count -ne 0) {
+              throw 'Successful batch rebuild left stale output or staging paths'
+            }
+            Write-Output 'Windows batch rebuilds cleanly from outside a checkout path with spaces.'
+          } finally {
+            Pop-Location
+            Remove-Item -LiteralPath $case -Recurse -Force
+          }
