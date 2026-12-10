@@ -4,9 +4,11 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashSet;
@@ -81,6 +83,7 @@ public class WorkflowVerificationTest {
         testFileIoCsvExport();
         testUtf8CsvExports();
         testOrderCsvNumericLocale();
+        testCsvReplacementKeepsPreviousFiles();
         testMultithreading();
         if (withDatabase) {
             testDatabaseConnectivityAndLiveWorkflows();
@@ -364,6 +367,62 @@ public class WorkflowVerificationTest {
             Locale.setDefault(original);
             Locale.setDefault(Locale.Category.FORMAT, originalFormat);
             Locale.setDefault(Locale.Category.DISPLAY, originalDisplay);
+        }
+    }
+
+    private static <T> List<T> interruptedExportRows(T first) {
+        return new AbstractList<>() {
+            @Override public int size() { return 2; }
+            @Override public T get(int index) {
+                if (index == 0) return first;
+                throw new IllegalStateException("Synthetic row generation interruption");
+            }
+        };
+    }
+
+    private static void testCsvReplacementKeepsPreviousFiles() {
+        try {
+            Path directory = Files.createTempDirectory("yieldgrid_csv_replace");
+            directory.toFile().deleteOnExit();
+            Path users = directory.resolve("existing-users.csv");
+            Path orders = directory.resolve("existing-orders.csv");
+            users.toFile().deleteOnExit();
+            orders.toFile().deleteOnExit();
+            Files.writeString(users, "Prior user CSV");
+            Files.writeString(orders, "Prior order CSV");
+
+            User buyer = new Customer(1, "Buyer", "fixture", "fixture", "Hyderabad");
+            Order order = new Order(1, 1, "Buyer", 2, "Farmer", new Date(0), 12.5, OrderStatus.PENDING);
+            boolean userFailure = false;
+            boolean orderFailure = false;
+            try {
+                DataExporter.exportUsersToCSV(interruptedExportRows(buyer), users.toFile());
+            } catch (IllegalStateException expected) {
+                userFailure = true;
+            }
+            try {
+                DataExporter.exportOrdersToCSV(interruptedExportRows(order), orders.toFile());
+            } catch (IllegalStateException expected) {
+                orderFailure = true;
+            }
+            assertTrue("Interrupted CSV replacements preserve both previous files",
+                    userFailure && orderFailure && Files.readString(users).equals("Prior user CSV")
+                            && Files.readString(orders).equals("Prior order CSV"));
+            try (var files = Files.list(directory)) {
+                assertTrue("CSV replacement removes temporary files after failure", files.count() == 2);
+            }
+
+            DataExporter.exportUsersToCSV(List.of(buyer), users.toFile());
+            DataExporter.exportOrdersToCSV(List.of(order), orders.toFile());
+            assertTrue("Successful CSV replacements contain complete rows",
+                    Files.readString(users).contains("\"Buyer\"") && Files.readString(orders).contains(",12.50,")
+                            && DataExporter.countCsvLines(users.toFile()) == 2
+                            && DataExporter.countCsvLines(orders.toFile()) == 2);
+            try (var files = Files.list(directory)) {
+                assertTrue("CSV replacement removes temporary files after success", files.count() == 2);
+            }
+        } catch (IOException e) {
+            assertTrue("CSV replacement verification failed: " + e.getMessage(), false);
         }
     }
 
