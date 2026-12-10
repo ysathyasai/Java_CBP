@@ -12,6 +12,7 @@ import java.util.Date;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -79,6 +80,7 @@ public class WorkflowVerificationTest {
         testCollectionsFramework();
         testFileIoCsvExport();
         testUtf8CsvExports();
+        testOrderCsvNumericLocale();
         testMultithreading();
         if (withDatabase) {
             testDatabaseConnectivityAndLiveWorkflows();
@@ -334,6 +336,34 @@ public class WorkflowVerificationTest {
                     DataExporter.countCsvLines(users) == 2 && DataExporter.countCsvLines(orders) == 2);
         } catch (IOException e) {
             assertTrue("UTF-8 CSV round-trip failed: " + e.getMessage(), false);
+        }
+    }
+
+    private static void testOrderCsvNumericLocale() {
+        Locale original = Locale.getDefault();
+        Locale originalFormat = Locale.getDefault(Locale.Category.FORMAT);
+        Locale originalDisplay = Locale.getDefault(Locale.Category.DISPLAY);
+        try {
+            Locale.setDefault(Locale.GERMANY);
+            File orders = File.createTempFile("yieldgrid_locale_orders", ".csv");
+            orders.deleteOnExit();
+            DataExporter.exportOrdersToCSV(List.of(
+                    new Order(1, 1, "Buyer", 2, "Farmer", new Date(0), 12.5, OrderStatus.PENDING)), orders);
+            List<String> lines = Files.readAllLines(orders.toPath(), StandardCharsets.UTF_8);
+            if (lines.size() != 2) {
+                assertTrue("Order CSV has a header and one record", false);
+                return;
+            }
+            // This fixture contains no commas inside quoted fields.
+            String[] fields = lines.get(1).split(",", -1);
+            assertTrue("Order CSV amount remains 12.50 in one column under German locale",
+                    fields.length == 9 && fields[6].equals("12.50"));
+        } catch (IOException e) {
+            assertTrue("Order CSV locale verification failed: " + e.getMessage(), false);
+        } finally {
+            Locale.setDefault(original);
+            Locale.setDefault(Locale.Category.FORMAT, originalFormat);
+            Locale.setDefault(Locale.Category.DISPLAY, originalDisplay);
         }
     }
 
