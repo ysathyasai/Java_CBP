@@ -9,6 +9,7 @@ import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.function.Predicate;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JLabel;
@@ -27,6 +28,7 @@ import yieldgrid.model.Crop;
 import yieldgrid.model.Customer;
 import yieldgrid.service.CropService;
 import yieldgrid.service.OrderService;
+import yieldgrid.util.CropSearch;
 
 /*
  * COURSE CONCEPT:
@@ -180,20 +182,13 @@ public class CropBrowsePanel extends JPanel {
     }
 
     // STRING HANDLING & CONDITIONAL FILTERING:
-    // Filters the collection of crops using String manipulation (toLowerCase &
-    // contains)
     private void applySearchFilter() {
-        String query = txtSearch.getText().trim().toLowerCase();
+        Predicate<Crop> matchesSearch = CropSearch.matching(txtSearch.getText());
         filteredCrops.clear();
         tableModel.setRowCount(0);
 
         for (Crop crop : allAvailableCrops) {
-            // STRING OPERATIONS:
-            boolean matchesName = crop.getCropName().toLowerCase().contains(query);
-            boolean matchesDesc = crop.getDescription() != null && crop.getDescription().toLowerCase().contains(query);
-            boolean matchesFarmer = crop.getFarmerName() != null && crop.getFarmerName().toLowerCase().contains(query);
-
-            if (query.isEmpty() || matchesName || matchesDesc || matchesFarmer) {
+            if (matchesSearch.test(crop)) {
                 filteredCrops.add(crop);
                 Object[] row = {
                         crop.getCropId(),
