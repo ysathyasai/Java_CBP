@@ -42,6 +42,7 @@ public class CartPanel extends JPanel {
 
     private final Customer customer;
     private final OrderService orderService;
+    private final Runnable cartChangedCallback;
     private final Runnable orderPlacedCallback;
 
     private JTable cartTable;
@@ -52,8 +53,9 @@ public class CartPanel extends JPanel {
     private JButton btnClear;
     private JButton btnPlaceOrder;
 
-    public CartPanel(Customer customer, Runnable orderPlacedCallback) {
+    public CartPanel(Customer customer, Runnable cartChangedCallback, Runnable orderPlacedCallback) {
         this.customer = customer;
+        this.cartChangedCallback = cartChangedCallback;
         this.orderPlacedCallback = orderPlacedCallback;
         this.orderService = new OrderService();
         initializeUI();
@@ -146,7 +148,7 @@ public class CartPanel extends JPanel {
             @Override
             public void actionPerformed(ActionEvent e) {
                 SessionManager.clearCart();
-                refreshCartDisplay();
+                refreshAfterCartEdit();
             }
         });
 
@@ -202,7 +204,14 @@ public class CartPanel extends JPanel {
 
         int cropId = (Integer) tableModel.getValueAt(selectedRow, 0);
         orderService.removeFromCart(cropId);
+        refreshAfterCartEdit();
+    }
+
+    private void refreshAfterCartEdit() {
         refreshCartDisplay();
+        if (cartChangedCallback != null) {
+            cartChangedCallback.run();
+        }
     }
 
     // ORDER PLACEMENT & TRANSACTION HANDLING:

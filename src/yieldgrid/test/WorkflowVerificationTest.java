@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import javax.swing.JButton;
+import javax.swing.JLabel;
 import javax.swing.JTable;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
@@ -52,6 +53,7 @@ import yieldgrid.service.CropService;
 import yieldgrid.service.OrderService;
 import yieldgrid.service.RevenueService;
 import yieldgrid.service.SessionManager;
+import yieldgrid.ui.CartPanel;
 import yieldgrid.ui.CropBrowsePanel;
 import yieldgrid.util.CropSearch;
 import yieldgrid.util.DataExporter;
@@ -88,6 +90,7 @@ public class WorkflowVerificationTest {
         testStringHandlingAndSearch();
         testMarketplaceSearchLocale();
         testMarketplaceDocumentEdits();
+        testCartEditNotifications();
         testValidationAndExceptionHandling();
         testAccessControlRules();
         testPasswordHashingAndSecurity();
@@ -433,6 +436,55 @@ public class WorkflowVerificationTest {
             throw new AssertionError("Marketplace Swing verification interrupted", e);
         } catch (java.lang.reflect.InvocationTargetException e) {
             throw new AssertionError("Marketplace Swing verification failed", e.getCause());
+        }
+    }
+
+    private static void testCartEditNotifications() {
+        try {
+            SwingUtilities.invokeAndWait(() -> {
+                ArrayList<CartItem> cart = SessionManager.getActiveCart();
+                ArrayList<CartItem> previous = new ArrayList<>(cart);
+                try {
+                    cart.clear();
+                    cart.add(new CartItem(new Crop(21, 1, "A Farm", "Rice", "", 10, 12.0, true), 2));
+                    cart.add(new CartItem(new Crop(22, 1, "B Farm", "Peas", "", 10, 9.0, true), 3));
+                    ArrayList<Integer> badgeCounts = new ArrayList<>();
+                    ArrayList<Boolean> checkouts = new ArrayList<>();
+                    Customer buyer = new Customer(1, "Fixture Buyer", "fixture", "fixture", "Hyderabad");
+                    CartPanel panel = new CartPanel(buyer, () -> badgeCounts.add(cart.size()),
+                            () -> checkouts.add(true));
+                    JTable table = findComponent(panel, JTable.class, c -> true);
+                    JButton remove = findComponent(panel, JButton.class, c -> "Remove Selected".equals(c.getText()));
+                    JButton clear = findComponent(panel, JButton.class, c -> "Clear Cart".equals(c.getText()));
+                    JButton place = findComponent(panel, JButton.class, c -> "Place Order Now".equals(c.getText()));
+
+                    table.setRowSelectionInterval(0, 0);
+                    remove.doClick(0);
+                    assertTrue("Cart Remove publishes exactly one updated dashboard count",
+                            badgeCounts.equals(List.of(1)));
+                    assertTrue("Cart Remove refreshes remaining crop and total",
+                            table.getRowCount() == 1 && Integer.valueOf(22).equals(table.getValueAt(0, 0))
+                            && findComponent(panel, JLabel.class,
+                                    c -> ("Total: Rs. " + String.format("%.2f", 27.0)).equals(c.getText())) != null);
+
+                    clear.doClick(0);
+                    assertTrue("Cart Clear publishes the empty dashboard count",
+                            badgeCounts.equals(List.of(1, 0)));
+                    assertTrue("Empty cart resets checkout controls without invoking checkout",
+                            table.getRowCount() == 0 && !place.isEnabled() && !clear.isEnabled()
+                            && findComponent(panel, JLabel.class,
+                                    c -> ("Total: Rs. " + String.format("%.2f", 0.0)).equals(c.getText())) != null
+                            && checkouts.isEmpty());
+                } finally {
+                    cart.clear();
+                    cart.addAll(previous);
+                }
+            });
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("Cart Swing verification interrupted", e);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            throw new AssertionError("Cart Swing verification failed", e.getCause());
         }
     }
 
