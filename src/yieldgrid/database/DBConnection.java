@@ -32,9 +32,17 @@ public class DBConnection {
 
     // STATIC INITIALIZER / METHOD:
     // Loads MySQL Connector/J driver and configuration properties when class is first referenced
-    static {
-        loadConfiguration();
-        loadDriver();
+    private static volatile DisposableDatabaseConfig verificationConfig;
+
+    /**
+     * Pins the explicit disposable database for this test process before any JDBC calls.
+     * Application startup does not enable this mode.
+     */
+    public static synchronized void useDisposableVerificationConfig(DisposableDatabaseConfig config) {
+        if (verificationConfig != null) {
+            throw new IllegalStateException("The disposable database is already configured.");
+        }
+        verificationConfig = java.util.Objects.requireNonNull(config);
     }
 
     // METHOD CONCEPT / FILE HANDLING:
@@ -71,6 +79,10 @@ public class DBConnection {
     // JDBC CONCEPT: Connection Factory
     // Establishes and returns a fresh Connection object for executing SQL statements
     public static Connection getConnection() throws SQLException {
+        DisposableDatabaseConfig pinned = verificationConfig;
+        if (pinned != null) {
+            return pinned.openConnection();
+        }
         if (!driverLoaded) {
             loadDriver();
         }

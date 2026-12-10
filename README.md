@@ -436,13 +436,13 @@ java '-Djava.awt.headless=true' -cp bin yieldgrid.test.WorkflowVerificationTest
 
 GitHub Actions runs the script on Linux and the PowerShell checks on Windows using Java 17. The database workflows below are separate and are not run by this job.
 
-For database workflows, create a **new, empty** MySQL schema named `yieldgrid_test` on a local test server. Use a separate working directory and point its `config.properties` to that schema. Run the same class using absolute paths to `bin` and the driver JAR:
+For database workflows, use a **fresh, disposable MySQL server**, not an existing server with a schema of the same name. Create an empty schema named `yieldgrid_test` and a dedicated test account. In a separate working directory, create a test-only properties file (for example, `yieldgrid-verification.properties`) with `db.url`, `db.username` and `db.password`. Use `jdbc:mysql://127.0.0.1:PORT/yieldgrid_test`, replacing `PORT` with the local server port. Do not reuse the application's `config.properties` or commit the test file. Run the same class using absolute paths to `bin` and the driver JAR:
 
 ```powershell
-java -cp "C:\path\to\Java_CBP\bin;C:\path\to\Java_CBP\lib\mysql-connector-j-9.2.0.jar" yieldgrid.test.WorkflowVerificationTest --with-db
+java -cp "C:\path\to\Java_CBP\bin;C:\path\to\Java_CBP\lib\mysql-connector-j-9.2.0.jar" yieldgrid.test.WorkflowVerificationTest --with-db "C:\path\to\yieldgrid-verification.properties"
 ```
 
-On Linux or macOS, use `:` instead of `;` between the two classpath entries. The live suite initializes demo tables and writes temporary test data. Never point it at a database containing real records. The `--with-db` run fails if MySQL is unreachable or the selected schema is not `yieldgrid_test`.
+On Linux or macOS, use `:` instead of `;` between the two classpath entries. The live suite initializes demo tables and writes temporary test data. Never point it at a database containing real records. The suite validates the dedicated file before connecting and uses the same configuration for every test connection. It still fails if MySQL is unreachable or the selected schema is not `yieldgrid_test`.
 
 Checkout coverage includes partial stock, sold-out stock, hidden listings, and rollback when the second farmer's item becomes short of stock. It also checks that retry creates exactly one order per farmer.
 
