@@ -35,6 +35,7 @@ import yieldgrid.dao.CropDAO;
 import yieldgrid.dao.OrderDAO;
 import yieldgrid.dao.UserDAO;
 import yieldgrid.database.DBConnection;
+import yieldgrid.database.DisposableDatabaseConfig;
 import yieldgrid.exception.AuthenticationException;
 import yieldgrid.exception.InsufficientStockException;
 import yieldgrid.exception.ValidationException;
@@ -75,10 +76,21 @@ public class WorkflowVerificationTest {
     private static int testsFailed = 0;
 
     public static void main(String[] args) {
-        boolean withDatabase = args.length == 1 && "--with-db".equals(args[0]);
+        boolean withDatabase = args.length == 2 && "--with-db".equals(args[0]);
         if (args.length != 0 && !withDatabase) {
-            System.err.println("Usage: WorkflowVerificationTest [--with-db]");
+            System.err.println("Usage: WorkflowVerificationTest [--with-db <test-properties-file>]");
             System.exit(2);
+            return;
+        }
+        if (withDatabase) {
+            try {
+                DBConnection.useDisposableVerificationConfig(DisposableDatabaseConfig.load(Path.of(args[1])));
+            } catch (IOException | IllegalArgumentException e) {
+                System.err.println("Invalid disposable database configuration. Use a readable test file with a "
+                        + "single 127.0.0.1 endpoint, explicit port and credentials, and the yieldgrid_test schema.");
+                System.exit(2);
+                return;
+            }
         }
         System.out.println("==================================================");
         System.out.println("YieldGrid — Course Concept & Workflow Verification");
@@ -105,10 +117,11 @@ public class WorkflowVerificationTest {
         testOrderCsvNumericLocale();
         testCsvReplacementKeepsPreviousFiles();
         testMultithreading();
+        testDisposableDatabaseConfiguration();
         if (withDatabase) {
             testDatabaseConnectivityAndLiveWorkflows();
         } else {
-            System.out.println("  [NOTICE] MySQL workflows not requested. Use --with-db with a disposable yieldgrid_test schema.");
+            System.out.println("  [NOTICE] MySQL workflows not requested. Use --with-db <test-properties-file> with a disposable yieldgrid_test schema.");
         }
 
         System.out.println("==================================================");
@@ -702,6 +715,56 @@ public class WorkflowVerificationTest {
                 Thread.currentThread().interrupt();
                 throw new AssertionError("Interrupted while cleaning up fixture threads", e);
             }
+        }
+    }
+
+    private static void testDisposableDatabaseConfiguration() {
+        Path config = null;
+        try {
+            config = Files.createTempFile("yieldgrid-verification-config-", ".properties");
+            String originalUrl = "jdbc:mysql://127.0.0.1:34017/yieldgrid_test";
+            String nextUrl = "jdbc:mysql://127.0.0.1:34018/yieldgrid_test";
+            String fixtureValues = "\ndb.username=fixture_user\ndb.password=" + java.util.UUID.randomUUID() + "\n";
+            Files.writeString(config, "db.url=" + originalUrl + fixtureValues, StandardCharsets.US_ASCII);
+            DisposableDatabaseConfig snapshot = DisposableDatabaseConfig.load(config);
+            assertTrue("Database verification accepts an explicit disposable loopback endpoint",
+                    originalUrl.equals(snapshot.getUrl()));
+            Files.writeString(config, "db.url=" + nextUrl + fixtureValues, StandardCharsets.US_ASCII);
+            assertTrue("Database verification keeps its configuration snapshot after file edits",
+                    originalUrl.equals(snapshot.getUrl())
+                            && nextUrl.equals(DisposableDatabaseConfig.load(config).getUrl()));
+            boolean rejectedAll = true;
+            for (String invalid : List.of("jdbc:mysql://example.test:3306/yieldgrid_test",
+                    "jdbc:mysql://127.0.0.1:3306/yieldgrid",
+                    "jdbc:mysql://127.0.0.1:65536/yieldgrid_test",
+                    "jdbc:mysql://127.0.0.1/yieldgrid_test")) {
+                Files.writeString(config, "db.url=" + invalid + fixtureValues, StandardCharsets.US_ASCII);
+                rejectedAll &= rejectsDisposableDatabaseConfiguration(config);
+            }
+            assertTrue("Database verification rejects other hosts, schemas and invalid ports", rejectedAll);
+            Files.writeString(config, "db.url=" + originalUrl + "\ndb.username=fixture_user\n",
+                    StandardCharsets.US_ASCII);
+            assertTrue("Database verification does not default missing fixture credentials",
+                    rejectsDisposableDatabaseConfiguration(config));
+        } catch (IOException e) {
+            throw new AssertionError("Could not prepare disposable database configuration fixture", e);
+        } finally {
+            if (config != null) {
+                try {
+                    Files.deleteIfExists(config);
+                } catch (IOException e) {
+                    throw new AssertionError("Could not clean up disposable configuration fixture", e);
+                }
+            }
+        }
+    }
+
+    private static boolean rejectsDisposableDatabaseConfiguration(Path path) throws IOException {
+        try {
+            DisposableDatabaseConfig.load(path);
+            return false;
+        } catch (IllegalArgumentException expected) {
+            return true;
         }
     }
 
