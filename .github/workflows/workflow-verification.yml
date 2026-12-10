@@ -1,0 +1,57 @@
+name: YieldGrid offline verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /src/
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify exact source-only checkout
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if ((git rev-parse HEAD) -ne $env:EXPECTED_SHA) { throw 'Unexpected checkout' }
+          if ((Test-Path lib) -or (Test-Path database) -or (Test-Path config.properties)) {
+            throw 'Expected source-only checkout without database configuration or JDBC dependencies'
+          }
+      - name: Compile Java 17 sources
+        shell: pwsh
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP 'yieldgrid-classes'
+          New-Item -ItemType Directory -Path $target -Force | Out-Null
+          $sources = @(Get-ChildItem -Path src -Recurse -File -Filter '*.java' | ForEach-Object FullName)
+          if ($sources.Count -eq 0) { throw 'No Java sources to compile' }
+          javac -version
+          javac --release 17 -encoding UTF-8 -d $target @sources
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run headless tests without MySQL
+        shell: pwsh
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP 'yieldgrid-classes'
+          java '-Djava.awt.headless=true' -cp $target yieldgrid.test.WorkflowVerificationTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
