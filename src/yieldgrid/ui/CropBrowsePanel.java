@@ -5,8 +5,6 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
-import java.awt.event.KeyAdapter;
-import java.awt.event.KeyEvent;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.function.Predicate;
@@ -21,6 +19,8 @@ import javax.swing.JTable;
 import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SpinnerNumberModel;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import javax.swing.table.DefaultTableModel;
 import yieldgrid.exception.InsufficientStockException;
 import yieldgrid.exception.ValidationException;
@@ -56,9 +56,13 @@ public class CropBrowsePanel extends JPanel {
     private ArrayList<Crop> filteredCrops;
 
     public CropBrowsePanel(Customer customer, Runnable cartUpdateCallback) {
+        this(new CropService(), new OrderService(), cartUpdateCallback);
+    }
+
+    public CropBrowsePanel(CropService cropService, OrderService orderService, Runnable cartUpdateCallback) {
         this.cartUpdateCallback = cartUpdateCallback;
-        this.cropService = new CropService();
-        this.orderService = new OrderService();
+        this.cropService = cropService;
+        this.orderService = orderService;
         this.allAvailableCrops = new ArrayList<>();
         this.filteredCrops = new ArrayList<>();
         initializeUI();
@@ -138,21 +142,25 @@ public class CropBrowsePanel extends JPanel {
     }
 
     private void attachHandlers(JButton btnClearSearch) {
-        // STRING HANDLING: Real-time search filter on key release
-        txtSearch.addKeyListener(new KeyAdapter() {
+        // Filter on actual edits, including paste and edits that do not send a key event.
+        txtSearch.getDocument().addDocumentListener(new DocumentListener() {
             @Override
-            public void keyReleased(KeyEvent e) {
+            public void insertUpdate(DocumentEvent e) {
                 applySearchFilter();
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                applySearchFilter();
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                // Plain text has no formatting changes that affect the filter.
             }
         });
 
-        btnClearSearch.addActionListener(new ActionListener() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                txtSearch.setText("");
-                applySearchFilter();
-            }
-        });
+        btnClearSearch.addActionListener(e -> txtSearch.setText(""));
 
         btnRefresh.addActionListener(new ActionListener() {
             @Override

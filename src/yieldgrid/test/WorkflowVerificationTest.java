@@ -1,5 +1,7 @@
 package yieldgrid.test;
 
+import java.awt.Component;
+import java.awt.Container;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -20,6 +22,11 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import javax.swing.JButton;
+import javax.swing.JTable;
+import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
+import javax.swing.text.BadLocationException;
 import yieldgrid.dao.AdminDAO;
 import yieldgrid.dao.CropDAO;
 import yieldgrid.dao.OrderDAO;
@@ -45,6 +52,7 @@ import yieldgrid.service.CropService;
 import yieldgrid.service.OrderService;
 import yieldgrid.service.RevenueService;
 import yieldgrid.service.SessionManager;
+import yieldgrid.ui.CropBrowsePanel;
 import yieldgrid.util.CropSearch;
 import yieldgrid.util.DataExporter;
 import yieldgrid.util.InventoryAnalytics;
@@ -79,6 +87,7 @@ public class WorkflowVerificationTest {
         testArithmeticAndComposition();
         testStringHandlingAndSearch();
         testMarketplaceSearchLocale();
+        testMarketplaceDocumentEdits();
         testValidationAndExceptionHandling();
         testAccessControlRules();
         testPasswordHashingAndSecurity();
@@ -384,6 +393,63 @@ public class WorkflowVerificationTest {
             Locale.setDefault(Locale.Category.FORMAT, originalFormat);
             Locale.setDefault(Locale.Category.DISPLAY, originalDisplay);
         }
+    }
+
+    private static void testMarketplaceDocumentEdits() {
+        Crop rice = new Crop(11, 1, "A Farm", "Rice", "", 5, 12.0, true);
+        Crop peas = new Crop(12, 1, "B Farm", "Peas", "", 3, 9.0, true);
+        CropService catalog = new CropService() {
+            @Override
+            public ArrayList<Crop> getAllAvailableCrops() {
+                return new ArrayList<>(List.of(rice, peas));
+            }
+        };
+        try {
+            SwingUtilities.invokeAndWait(() -> {
+                CropBrowsePanel panel = new CropBrowsePanel(catalog, new OrderService(), null);
+                JTextField search = findComponent(panel, JTextField.class, c -> true);
+                JTable table = findComponent(panel, JTable.class, c -> true);
+                JButton clear = findComponent(panel, JButton.class, c -> "Clear".equals(c.getText()));
+                assertTrue("Marketplace starts with the complete available fixture", table.getRowCount() == 2);
+                table.setRowSelectionInterval(0, 0);
+                try {
+                    search.getDocument().insertString(0, "pe", null);
+                    assertTrue("Marketplace document insertion narrows results without a key event",
+                            table.getRowCount() == 1 && Integer.valueOf(12).equals(table.getValueAt(0, 0)));
+                    assertTrue("Marketplace does not retain a selection for a filtered-out crop",
+                            table.getSelectedRow() == -1);
+                    search.getDocument().remove(0, search.getDocument().getLength());
+                    assertTrue("Marketplace document removal restores available results", table.getRowCount() == 2);
+                    search.setText("rice");
+                    clear.doClick(0);
+                    assertTrue("Marketplace Clear restores available results from the document",
+                            search.getText().isEmpty() && table.getRowCount() == 2);
+                } catch (BadLocationException e) {
+                    throw new AssertionError("Unexpected invalid fixture document offset", e);
+                }
+            });
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("Marketplace Swing verification interrupted", e);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            throw new AssertionError("Marketplace Swing verification failed", e.getCause());
+        }
+    }
+
+    private static <T extends Component> T findComponent(
+            Container root, Class<T> type, java.util.function.Predicate<T> condition) {
+        for (Component child : root.getComponents()) {
+            if (type.isInstance(child) && condition.test(type.cast(child))) {
+                return type.cast(child);
+            }
+            if (child instanceof Container container) {
+                T nested = findComponent(container, type, condition);
+                if (nested != null) {
+                    return nested;
+                }
+            }
+        }
+        return null;
     }
 
     private static void testOrderCsvNumericLocale() {
