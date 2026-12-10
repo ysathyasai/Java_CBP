@@ -451,6 +451,44 @@ public class WorkflowVerificationTest {
         System.out.println("\n--- 14. Testing Multithreading & Synchronization ---");
         int processed = MultithreadingDemo.runSimulation(3);
         assertTrue("Multithreading bounded producer-consumer processes all 3 items safely", processed == 3);
+
+        int longerRun = MultithreadingDemo.runSimulation(320);
+        assertTrue("Producer-consumer returns all 320 items after workers finish", longerRun == 320);
+        stopRemainingDemoWorkers();
+
+        Thread.currentThread().interrupt();
+        boolean preserved;
+        boolean workersStopped;
+        try {
+            MultithreadingDemo.runSimulation(320);
+            preserved = Thread.currentThread().isInterrupted();
+            workersStopped = demoWorkers().isEmpty();
+        } finally {
+            Thread.interrupted(); // Clear the fixture's interrupt for the rest of the suite.
+            stopRemainingDemoWorkers();
+        }
+        assertTrue("Interrupted producer-consumer stops workers and preserves interrupt status",
+                preserved && workersStopped);
+    }
+
+    private static List<Thread> demoWorkers() {
+        return Thread.getAllStackTraces().keySet().stream().filter(thread -> {
+            ThreadGroup group = thread.getThreadGroup();
+            return group != null && "YieldGrid-Threads".equals(group.getName());
+        }).toList();
+    }
+
+    private static void stopRemainingDemoWorkers() {
+        List<Thread> workers = demoWorkers();
+        workers.forEach(Thread::interrupt);
+        for (Thread worker : workers) {
+            try {
+                worker.join(2_000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError("Interrupted while cleaning up fixture threads", e);
+            }
+        }
     }
 
     // 15. Live Database Workflows & Admin Management
