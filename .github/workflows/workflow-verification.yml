@@ -174,3 +174,98 @@ jobs:
             Remove-Item Env:YIELDGRID_FIXTURE_LOG, Env:YIELDGRID_FIXTURE_EXIT -ErrorAction SilentlyContinue
             Remove-Item -LiteralPath $case -Recurse -Force
           }
+
+  disposable-mysql:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /src/
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify exact source-only MySQL test checkout
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test ! -e config.properties && test ! -e database && test ! -e lib
+      - name: Test checkout on a disposable loopback MySQL server
+        shell: bash
+        env:
+          MYSQL_IMAGE: docker.io/amd64/mysql@sha256:d749cff259216c79bc22f77d1f1cbbe8a4673cfa22d9ad810fa4119b03e183e1
+        run: |
+          set -euo pipefail
+          umask 077
+          work=$(mktemp -d "$RUNNER_TEMP/yieldgrid-mysql.XXXXXXXX")
+          container="yieldgrid-mysql-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          container_id=
+          cleanup() {
+            if [[ -n "$container_id" ]]; then
+              docker rm -fv "$container_id" >/dev/null || true
+            fi
+            rm -rf -- "$work"
+          }
+          trap cleanup EXIT
+
+          curl --fail --silent --show-error --location --retry 2 --max-time 60 \
+            https://repo.maven.apache.org/maven2/com/mysql/mysql-connector-j/9.2.0/mysql-connector-j-9.2.0.jar \
+            --output "$work/connector.jar"
+          printf '%s  %s\n' 7e9941bbdcca244d878ea95bfff788fd9ba6a65af757f24be6c632930d61c7ed \
+            "$work/connector.jar" | sha256sum --check
+          find src -name '*.java' -print > "$work/sources"
+          mkdir "$work/classes"
+          javac -version
+          javac --release 17 -encoding UTF-8 -d "$work/classes" "@$work/sources"
+
+          export MYSQL_DATABASE=yieldgrid_test MYSQL_USER=yieldgrid_fixture MYSQL_RANDOM_ROOT_PASSWORD=yes
+          MYSQL_PASSWORD=$(openssl rand -hex 24)
+          export MYSQL_PASSWORD
+          printf '::add-mask::%s\n' "$MYSQL_PASSWORD"
+          container_id=$(docker run -d --platform linux/amd64 --name "$container" \
+            --publish 127.0.0.1::3306/tcp --tmpfs /var/lib/mysql:rw,nosuid,nodev,size=768m \
+            --env MYSQL_DATABASE --env MYSQL_USER --env MYSQL_PASSWORD --env MYSQL_RANDOM_ROOT_PASSWORD \
+            "$MYSQL_IMAGE")
+          mapping=$(docker port "$container_id" 3306/tcp)
+          [[ "$mapping" =~ ^127\.0\.0\.1:([1-9][0-9]{0,4})$ ]]
+          port="${BASH_REMATCH[1]}"
+          export MYSQL_PWD="$MYSQL_PASSWORD"
+          ready=false
+          for attempt in $(seq 1 60); do
+            if docker exec --env MYSQL_PWD "$container_id" mysql --protocol TCP -h 127.0.0.1 \
+                -u "$MYSQL_USER" -D "$MYSQL_DATABASE" --batch --skip-column-names \
+                -e 'SELECT 1' >/dev/null 2>&1; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [[ "$ready" != true ]]; then
+            echo 'Disposable MySQL did not become ready within 120 seconds.' >&2
+            exit 1
+          fi
+
+          printf 'db.url=jdbc:mysql://127.0.0.1:%s/yieldgrid_test\ndb.username=%s\ndb.password=%s\n' \
+            "$port" "$MYSQL_USER" "$MYSQL_PASSWORD" > "$work/verification.properties"
+          echo 'Fresh disposable MySQL is ready on its loopback-only mapping.'
+          cd "$work"
+          test ! -e config.properties
+          java -Djava.awt.headless=true -cp "$work/classes:$work/connector.jar" \
+            yieldgrid.test.WorkflowVerificationTest --with-db "$work/verification.properties" | tee "$work/results"
+          grep -Fq '[PASS] Live MySQL connection uses the disposable test schema' "$work/results"
+          grep -Fq '[PASS] Late failure leaves no new order for either farmer' "$work/results"
+          grep -Fq '[PASS] Late failure rolls back the earlier stock change' "$work/results"
+          grep -Fq '[PASS] Only the simulated competing stock change remains' "$work/results"
+          grep -Fq '[PASS] Failed checkout preserves both cart items' "$work/results"
+          grep -Fq '[PASS] Retry commits exactly one complete order per farmer' "$work/results"
+          grep -Fq 'Tests Failed: 0' "$work/results"
+          echo 'Disposable MySQL rollback and retry checks completed.'
+
