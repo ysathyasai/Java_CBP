@@ -45,6 +45,7 @@ import yieldgrid.service.CropService;
 import yieldgrid.service.OrderService;
 import yieldgrid.service.RevenueService;
 import yieldgrid.service.SessionManager;
+import yieldgrid.util.CropSearch;
 import yieldgrid.util.DataExporter;
 import yieldgrid.util.InventoryAnalytics;
 import yieldgrid.util.MultithreadingDemo;
@@ -77,6 +78,7 @@ public class WorkflowVerificationTest {
         testObjectInteractionAndCart();
         testArithmeticAndComposition();
         testStringHandlingAndSearch();
+        testMarketplaceSearchLocale();
         testValidationAndExceptionHandling();
         testAccessControlRules();
         testPasswordHashingAndSecurity();
@@ -359,6 +361,28 @@ public class WorkflowVerificationTest {
                     DataExporter.countCsvLines(users) == 2 && DataExporter.countCsvLines(orders) == 2);
         } catch (IOException e) {
             assertTrue("UTF-8 CSV round-trip failed: " + e.getMessage(), false);
+        }
+    }
+
+    private static void testMarketplaceSearchLocale() {
+        Locale original = Locale.getDefault();
+        Locale originalFormat = Locale.getDefault(Locale.Category.FORMAT);
+        Locale originalDisplay = Locale.getDefault(Locale.Category.DISPLAY);
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+            Crop crop = new Crop(1, 1, "INDIGO Farm", "RICE", "Milled GRAIN", 5, 12.0, true);
+            Crop sparse = new Crop(2, 1, null, "Peas", null, 3, 9.0, true);
+            assertTrue("Marketplace finds RICE with a trimmed lowercase query in Turkish locale",
+                    CropSearch.matching(" rice ").test(crop));
+            assertTrue("Marketplace matches description and farmer in Turkish locale",
+                    CropSearch.matching("grain").test(crop) && CropSearch.matching("indigo").test(crop));
+            assertTrue("Marketplace accepts a blank filter and ignores missing optional fields",
+                    CropSearch.matching("  ").test(sparse) && CropSearch.matching("PEAS").test(sparse)
+                    && !CropSearch.matching("rice").test(sparse));
+        } finally {
+            Locale.setDefault(original);
+            Locale.setDefault(Locale.Category.FORMAT, originalFormat);
+            Locale.setDefault(Locale.Category.DISPLAY, originalDisplay);
         }
     }
 
