@@ -7,9 +7,12 @@ import java.awt.GridLayout;
 import java.awt.Insets;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
+import java.io.File;
+import java.io.IOException;
+import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.text.SimpleDateFormat;
-import java.util.ArrayList;
+import java.util.List;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JLabel;
@@ -22,6 +25,7 @@ import javax.swing.table.DefaultTableModel;
 import yieldgrid.model.Farmer;
 import yieldgrid.model.Order;
 import yieldgrid.service.RevenueService;
+import yieldgrid.util.DataExporter;
 
 /*
  * COURSE CONCEPT:
@@ -42,11 +46,16 @@ public class RevenuePanel extends JPanel {
     private JLabel lblCompletedCount;
     private JTable completedOrdersTable;
     private DefaultTableModel tableModel;
+    private List<Order> displayedLedger = List.of();
     private final SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm");
 
     public RevenuePanel(Farmer farmer) {
+        this(farmer, new RevenueService());
+    }
+
+    public RevenuePanel(Farmer farmer, RevenueService revenueService) {
         this.farmer = farmer;
-        this.revenueService = new RevenueService();
+        this.revenueService = revenueService;
         initializeUI();
         loadRevenueMetrics();
     }
@@ -136,11 +145,10 @@ public class RevenuePanel extends JPanel {
             @Override
             public void actionPerformed(ActionEvent e) {
                 try {
-                    ArrayList<Order> completedOrders = revenueService.getCompletedOrders(farmer.getUserId());
                     javax.swing.JFileChooser chooser = new javax.swing.JFileChooser();
                     chooser.setSelectedFile(new java.io.File("farmer_revenue_ledger.csv"));
                     if (chooser.showSaveDialog(RevenuePanel.this) == javax.swing.JFileChooser.APPROVE_OPTION) {
-                        yieldgrid.util.DataExporter.exportOrdersToCSV(completedOrders, chooser.getSelectedFile());
+                        exportDisplayedLedger(chooser.getSelectedFile());
                         JOptionPane.showMessageDialog(RevenuePanel.this, "Revenue ledger successfully exported to CSV!", "Export Complete", JOptionPane.INFORMATION_MESSAGE);
                     }
                 } catch (Exception ex) {
@@ -163,7 +171,7 @@ public class RevenuePanel extends JPanel {
 
         tableContainer.add(tableHeaderBar, BorderLayout.NORTH);
 
-        String[] columns = { "Order ID", "Customer Name", "Delivered Date", "Order Amount (Rs.)",
+        String[] columns = { "Order ID", "Customer Name", "Order Date", "Order Amount (Rs.)",
                 "Fulfillment Status" };
         tableModel = new DefaultTableModel(columns, 0) {
             @Override
@@ -186,13 +194,16 @@ public class RevenuePanel extends JPanel {
     public void loadRevenueMetrics() {
         try {
             // DATABASE RETRIEVAL:
-            double revenue = revenueService.calculateFarmerRevenue(farmer.getUserId());
-            int completedCount = revenueService.getCompletedOrdersCount(farmer.getUserId());
-            ArrayList<Order> completedOrders = revenueService.getCompletedOrders(farmer.getUserId());
+            List<Order> completedOrders = List.copyOf(revenueService.getCompletedOrders(farmer.getUserId()));
+            BigDecimal revenue = BigDecimal.ZERO;
+            for (Order order : completedOrders) {
+                revenue = revenue.add(BigDecimal.valueOf(order.getTotalAmount()));
+            }
 
-            // ARITHMETIC METRIC FORMATTING:
+            // Keep the metrics, visible rows and export on the same refresh snapshot.
+            displayedLedger = completedOrders;
             lblTotalRevenue.setText("Rs. " + String.format("%.2f", revenue));
-            lblCompletedCount.setText(String.valueOf(completedCount));
+            lblCompletedCount.setText(String.valueOf(completedOrders.size()));
 
             // JAVA COLLECTIONS: ArrayList
             tableModel.setRowCount(0);
@@ -212,5 +223,10 @@ public class RevenuePanel extends JPanel {
             JOptionPane.showMessageDialog(this, "Failed to load revenue data: " + e.getMessage(), "Database Error",
                     JOptionPane.ERROR_MESSAGE);
         }
+    }
+
+    /** Export exactly the completed-order rows currently shown on the ledger. */
+    public void exportDisplayedLedger(File destination) throws IOException {
+        DataExporter.exportOrdersToCSV(displayedLedger, destination);
     }
 }

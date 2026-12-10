@@ -60,6 +60,7 @@ import yieldgrid.service.SessionManager;
 import yieldgrid.ui.CartPanel;
 import yieldgrid.ui.CropBrowsePanel;
 import yieldgrid.ui.OrdersPanel;
+import yieldgrid.ui.RevenuePanel;
 import yieldgrid.util.CropSearch;
 import yieldgrid.util.DataExporter;
 import yieldgrid.util.InventoryAnalytics;
@@ -108,6 +109,7 @@ public class WorkflowVerificationTest {
         testMarketplaceDocumentEdits();
         testCartEditNotifications();
         testOrderSelectionReset();
+        testRevenueLedgerSnapshot();
         testValidationAndExceptionHandling();
         testAccessControlRules();
         testPasswordHashingAndSecurity();
@@ -591,6 +593,83 @@ public class WorkflowVerificationTest {
             throw new AssertionError("Order selection test interrupted", e);
         } catch (java.lang.reflect.InvocationTargetException e) {
             throw new AssertionError("Order selection Swing verification failed", e.getCause());
+        }
+    }
+
+    private static void testRevenueLedgerSnapshot() {
+        Order first = new Order(41, 2, "Buyer A", 101, "Fixture", new Date(0), 0.10, OrderStatus.COMPLETED);
+        Order second = new Order(42, 3, "Buyer B", 101, "Fixture", new Date(0), 0.20, OrderStatus.COMPLETED);
+        Order third = new Order(43, 2, "Buyer A", 101, "Fixture", new Date(0), 1.25, OrderStatus.COMPLETED);
+        List<Order> available = new ArrayList<>(List.of(first, second));
+        int[] reads = {0};
+        RevenueService fixture = new RevenueService() {
+            @Override
+            public double calculateFarmerRevenue(int farmerId) {
+                reads[0]++;
+                return 999.0;
+            }
+
+            @Override
+            public int getCompletedOrdersCount(int farmerId) {
+                reads[0]++;
+                return 99;
+            }
+
+            @Override
+            public ArrayList<Order> getCompletedOrders(int farmerId) {
+                reads[0]++;
+                return new ArrayList<>(available);
+            }
+        };
+        try {
+            SwingUtilities.invokeAndWait(() -> {
+                RevenuePanel panel = new RevenuePanel(
+                        new Farmer(101, "Fixture Farmer", "fixture", "fixture", "Hyderabad"), fixture);
+                JTable table = findComponent(panel, JTable.class, c -> true);
+                assertTrue("Revenue cards and ledger rows use one consistent completed-order read",
+                        reads[0] == 1 && table.getRowCount() == 2
+                        && findComponent(panel, JLabel.class, c -> "2".equals(c.getText())) != null
+                        && findComponent(panel, JLabel.class,
+                                c -> ("Rs. " + String.format("%.2f", 0.30)).equals(c.getText())) != null);
+                assertTrue("Revenue labels the recorded order date accurately",
+                        "Order Date".equals(table.getColumnName(2)));
+                available.clear();
+                available.add(third);
+                Path csv = null;
+                try {
+                    csv = Files.createTempFile("yieldgrid-ledger-", ".csv");
+                    panel.exportDisplayedLedger(csv.toFile());
+                    List<String> before = Files.readAllLines(csv, StandardCharsets.UTF_8);
+                    assertTrue("Revenue export keeps the displayed snapshot without another database read",
+                            reads[0] == 1 && before.size() == 3 && before.get(1).startsWith("41,")
+                            && before.get(1).contains(",0.10,") && before.get(2).startsWith("42,"));
+                    panel.loadRevenueMetrics();
+                    panel.exportDisplayedLedger(csv.toFile());
+                    List<String> after = Files.readAllLines(csv, StandardCharsets.UTF_8);
+                    assertTrue("Revenue refresh replaces metrics, visible rows and export together",
+                            reads[0] == 2 && table.getRowCount() == 1 && Integer.valueOf(43).equals(table.getValueAt(0, 0))
+                            && findComponent(panel, JLabel.class, c -> "1".equals(c.getText())) != null
+                            && findComponent(panel, JLabel.class,
+                                    c -> ("Rs. " + String.format("%.2f", 1.25)).equals(c.getText())) != null
+                            && after.size() == 2 && after.get(1).startsWith("43,")
+                            && after.get(1).contains(",1.25,"));
+                } catch (IOException e) {
+                    throw new AssertionError("Revenue CSV fixture failed", e);
+                } finally {
+                    if (csv != null) {
+                        try {
+                            Files.deleteIfExists(csv);
+                        } catch (IOException e) {
+                            throw new AssertionError("Could not remove revenue CSV fixture", e);
+                        }
+                    }
+                }
+            });
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("Revenue snapshot test interrupted", e);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            throw new AssertionError("Revenue snapshot Swing verification failed", e.getCause());
         }
     }
 
