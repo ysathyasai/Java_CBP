@@ -23,6 +23,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
@@ -489,8 +490,14 @@ public class WorkflowVerificationTest {
                     ArrayList<Integer> badgeCounts = new ArrayList<>();
                     ArrayList<Boolean> checkouts = new ArrayList<>();
                     Customer buyer = new Customer(1, "Fixture Buyer", "fixture", "fixture", "Hyderabad");
+                    AtomicBoolean approveClear = new AtomicBoolean(false);
+                    ArrayList<Boolean> clearDecisions = new ArrayList<>();
                     CartPanel panel = new CartPanel(buyer, () -> badgeCounts.add(cart.size()),
-                            () -> checkouts.add(true));
+                            () -> checkouts.add(true), component -> {
+                                boolean approved = approveClear.get();
+                                clearDecisions.add(approved);
+                                return approved;
+                            });
                     JTable table = findComponent(panel, JTable.class, c -> true);
                     JButton remove = findComponent(panel, JButton.class, c -> "Remove Selected".equals(c.getText()));
                     JButton clear = findComponent(panel, JButton.class, c -> "Clear Cart".equals(c.getText()));
@@ -505,7 +512,21 @@ public class WorkflowVerificationTest {
                             && findComponent(panel, JLabel.class,
                                     c -> ("Total: Rs. " + String.format("%.2f", 27.0)).equals(c.getText())) != null);
 
+                    table.setRowSelectionInterval(0, 0);
                     clear.doClick(0);
+                    assertTrue("Canceling Clear Cart preserves items, selection, total and badge",
+                            clearDecisions.equals(List.of(false)) && badgeCounts.equals(List.of(1))
+                            && cart.size() == 1 && table.getRowCount() == 1 && table.getSelectedRow() == 0
+                            && Integer.valueOf(22).equals(table.getValueAt(0, 0)) && place.isEnabled()
+                            && findComponent(panel, JLabel.class,
+                                    c -> ("Total: Rs. " + String.format("%.2f", 27.0)).equals(c.getText())) != null);
+                    approveClear.set(true);
+                    clear.doClick(0);
+                    assertTrue("Confirmed Clear Cart updates the badge once and does not reprompt an empty cart",
+                            clearDecisions.equals(List.of(false, true)) && badgeCounts.equals(List.of(1, 0)));
+                    clear.doClick(0);
+                    assertTrue("Empty cart Clear remains inactive",
+                            clearDecisions.equals(List.of(false, true)) && badgeCounts.equals(List.of(1, 0)));
                     assertTrue("Cart Clear publishes the empty dashboard count",
                             badgeCounts.equals(List.of(1, 0)));
                     assertTrue("Empty cart resets checkout controls without invoking checkout",

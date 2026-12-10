@@ -1,6 +1,7 @@
 package yieldgrid.ui;
 
 import java.awt.BorderLayout;
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.GridBagConstraints;
@@ -11,6 +12,8 @@ import java.awt.event.ActionListener;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+import java.util.function.Predicate;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JLabel;
@@ -44,6 +47,7 @@ public class CartPanel extends JPanel {
     private final OrderService orderService;
     private final Runnable cartChangedCallback;
     private final Runnable orderPlacedCallback;
+    private final Predicate<Component> confirmClear;
 
     private JTable cartTable;
     private DefaultTableModel tableModel;
@@ -54,7 +58,13 @@ public class CartPanel extends JPanel {
     private JButton btnPlaceOrder;
 
     public CartPanel(Customer customer, Runnable cartChangedCallback, Runnable orderPlacedCallback) {
+        this(customer, cartChangedCallback, orderPlacedCallback, CartPanel::confirmClearCart);
+    }
+
+    public CartPanel(Customer customer, Runnable cartChangedCallback, Runnable orderPlacedCallback,
+            Predicate<Component> confirmClear) {
         this.customer = customer;
+        this.confirmClear = Objects.requireNonNull(confirmClear);
         this.cartChangedCallback = cartChangedCallback;
         this.orderPlacedCallback = orderPlacedCallback;
         this.orderService = new OrderService();
@@ -144,13 +154,7 @@ public class CartPanel extends JPanel {
             }
         });
 
-        btnClear.addActionListener(new ActionListener() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                SessionManager.clearCart();
-                refreshAfterCartEdit();
-            }
-        });
+        btnClear.addActionListener(e -> handleClearCart());
 
         btnPlaceOrder.addActionListener(new ActionListener() {
             @Override
@@ -158,6 +162,20 @@ public class CartPanel extends JPanel {
                 handlePlaceOrder();
             }
         });
+    }
+
+    private static boolean confirmClearCart(Component parent) {
+        String[] options = {"Clear Cart", "Keep Items"};
+        return JOptionPane.showOptionDialog(parent, "Remove every item from your cart?", "Clear Cart",
+                JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[1]) == 0;
+    }
+
+    private void handleClearCart() {
+        if (SessionManager.getActiveCart().isEmpty() || !confirmClear.test(this)) {
+            return;
+        }
+        SessionManager.clearCart();
+        refreshAfterCartEdit();
     }
 
     // COLLECTIONS (ArrayList) & ARITHMETIC OPERATIONS:
