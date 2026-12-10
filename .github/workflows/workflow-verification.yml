@@ -187,17 +187,19 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /src/
+            /lib/mysql-connector-j-9.2.0.jar
       - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
         with:
           distribution: temurin
           java-version: '17'
-      - name: Verify exact source-only MySQL test checkout
+      - name: Verify exact checkout for the MySQL fixture
         shell: bash
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test ! -e config.properties && test ! -e database && test ! -e lib
+          test ! -e config.properties && test ! -e database
+          test -f lib/mysql-connector-j-9.2.0.jar
       - name: Test checkout on a disposable loopback MySQL server
         shell: bash
         env:
@@ -216,9 +218,8 @@ jobs:
           }
           trap cleanup EXIT
 
-          curl --fail --silent --show-error --location --retry 2 --max-time 60 \
-            https://repo.maven.apache.org/maven2/com/mysql/mysql-connector-j/9.2.0/mysql-connector-j-9.2.0.jar \
-            --output "$work/connector.jar"
+          # This exact bundled driver was independently matched to Maven Central.
+          cp lib/mysql-connector-j-9.2.0.jar "$work/connector.jar"
           printf '%s  %s\n' 7e9941bbdcca244d878ea95bfff788fd9ba6a65af757f24be6c632930d61c7ed \
             "$work/connector.jar" | sha256sum --check
           find src -name '*.java' -print > "$work/sources"
