@@ -10,9 +10,11 @@ import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.util.AbstractList;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -270,6 +272,24 @@ public class WorkflowVerificationTest {
         assertTrue("Recursion base cases: null and out-of-bounds return 0",
                 InventoryAnalytics.calculateRecursiveStockUnits(null, 0) == 0 &&
                 InventoryAnalytics.calculateRecursiveStockUnits(sampleCrops, 5) == 0);
+
+        Crop unit = new Crop(4, 1, "F1", "Rice", "Fixture", 2, 1.0, true);
+        List<Crop> large = new ArrayList<>(Collections.nCopies(50_000, unit));
+        boolean completedLargeList;
+        try {
+            completedLargeList = InventoryAnalytics.calculateRecursiveStockUnits(large) == 100_000;
+        } catch (StackOverflowError tooDeep) {
+            completedLargeList = false;
+        }
+        assertTrue("Recursive stock total handles 50000 crops without exhausting the stack", completedLargeList);
+
+        List<Crop> sequential = new LinkedList<>(Collections.nCopies(200, unit));
+        sequential.add(0, null);
+        assertTrue("Recursive stock total supports sequential lists and suffixes",
+                InventoryAnalytics.calculateRecursiveStockUnits(sequential) == 400
+                        && InventoryAnalytics.calculateRecursiveStockUnits(sequential, 101) == 200
+                        && InventoryAnalytics.calculateRecursiveStockUnits(sequential, -1) == 0);
+
     }
 
     // 12. Collections Framework
