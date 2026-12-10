@@ -2,6 +2,8 @@ package yieldgrid.test;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -76,6 +78,7 @@ public class WorkflowVerificationTest {
         testRecursion();
         testCollectionsFramework();
         testFileIoCsvExport();
+        testUtf8CsvExports();
         testMultithreading();
         if (withDatabase) {
             testDatabaseConnectivityAndLiveWorkflows();
@@ -306,6 +309,31 @@ public class WorkflowVerificationTest {
             assertTrue("Internal quotes escaped per RFC 4180", DataExporter.escapeCsvField(quotes).contains("\"\"The Farmer\"\""));
         } catch (IOException e) {
             assertTrue("File I/O failed: " + e.getMessage(), false);
+        }
+    }
+
+    private static void testUtf8CsvExports() {
+        String customerName = "పద్మ";
+        String farmerName = "రాము";
+        try {
+            File users = File.createTempFile("yieldgrid_utf8_users", ".csv");
+            users.deleteOnExit();
+            File orders = File.createTempFile("yieldgrid_utf8_orders", ".csv");
+            orders.deleteOnExit();
+            DataExporter.exportUsersToCSV(
+                    List.of(new Customer(1, customerName, "sample", "fixture", "హైదరాబాద్")), users);
+            DataExporter.exportOrdersToCSV(List.of(
+                    new Order(1, 1, customerName, 2, farmerName, new Date(0), 12.5, OrderStatus.PENDING)), orders);
+            String userText = Files.readString(users.toPath(), StandardCharsets.UTF_8);
+            String orderText = Files.readString(orders.toPath(), StandardCharsets.UTF_8);
+            assertTrue("User CSV preserves Telugu as UTF-8",
+                    userText.contains(customerName) && userText.contains("హైదరాబాద్"));
+            assertTrue("Order CSV preserves Telugu as UTF-8",
+                    orderText.contains(customerName) && orderText.contains(farmerName));
+            assertTrue("UTF-8 exports have the expected row count",
+                    DataExporter.countCsvLines(users) == 2 && DataExporter.countCsvLines(orders) == 2);
+        } catch (IOException e) {
+            assertTrue("UTF-8 CSV round-trip failed: " + e.getMessage(), false);
         }
     }
 
