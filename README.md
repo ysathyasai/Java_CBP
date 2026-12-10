@@ -414,11 +414,17 @@ The project comprehensively satisfies the curriculum of **Object Oriented Progra
 
 ## 🧪 Testing & Verification
 
-Run `WorkflowVerificationTest` after compiling. Without flags it checks local Java models and utilities without connecting to MySQL.
+The offline suite needs only JDK 17 or later. It does not connect to MySQL or need the Connector/J JAR. From the repository root, compile and run it in PowerShell:
 
 ```powershell
-java -cp "bin;lib/mysql-connector-j-9.2.0.jar" yieldgrid.test.WorkflowVerificationTest
+New-Item -ItemType Directory -Path bin -Force | Out-Null
+$sources = @(Get-ChildItem src -Recurse -File -Filter '*.java' | ForEach-Object FullName)
+javac --release 17 -encoding UTF-8 -d bin @sources
+if ($LASTEXITCODE -ne 0) { throw 'Compilation failed' }
+java '-Djava.awt.headless=true' -cp bin yieldgrid.test.WorkflowVerificationTest
 ```
+
+GitHub Actions runs these offline checks on Linux and Windows using Java 17. The database workflows below are separate and are not run by this job.
 
 For database workflows, create a **new, empty** MySQL schema named `yieldgrid_test` on a local test server. Use a separate working directory and point its `config.properties` to that schema. Run the same class using absolute paths to `bin` and the driver JAR:
 
