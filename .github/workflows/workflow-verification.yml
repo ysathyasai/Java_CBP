@@ -28,6 +28,7 @@ jobs:
             /src/
             /verify-offline.sh
             /compile.bat
+            /run.bat
       - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
         with:
           distribution: temurin
@@ -103,5 +104,73 @@ jobs:
             Write-Output 'Windows batch rebuilds cleanly from outside a checkout path with spaces.'
           } finally {
             Pop-Location
+            Remove-Item -LiteralPath $case -Recurse -Force
+          }
+      - name: Check Windows launch paths and error handling
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $case = Join-Path $env:RUNNER_TEMP ('YieldGrid launch fixture ' + [guid]::NewGuid().ToString('N'))
+          $fixture = Join-Path $case 'checkout with spaces'
+          $outside = Join-Path $case 'outside checkout'
+          $stub = Join-Path $case 'java stub'
+          New-Item -ItemType Directory -Path $fixture, $outside, $stub -Force | Out-Null
+          $batch = Join-Path $fixture 'run.bat'
+          Copy-Item -LiteralPath run.bat -Destination $batch
+          $stubPath = Join-Path $stub 'java.cmd'
+          @(
+            '@echo off'
+            '> "%YIELDGRID_FIXTURE_LOG%" echo %CD%'
+            '>> "%YIELDGRID_FIXTURE_LOG%" echo %~1'
+            '>> "%YIELDGRID_FIXTURE_LOG%" echo %~2'
+            '>> "%YIELDGRID_FIXTURE_LOG%" echo %~3'
+            'exit /b %YIELDGRID_FIXTURE_EXIT%'
+          ) | Set-Content -LiteralPath $stubPath -Encoding ascii
+          $originalPath = $env:Path
+          $env:YIELDGRID_FIXTURE_LOG = Join-Path $case 'shim log.txt'
+          $env:YIELDGRID_FIXTURE_EXIT = '37'
+          Push-Location $outside
+          try {
+            $env:Path = "$stub;$originalPath"
+            $message = & $batch --no-pause | Out-String
+            if ($LASTEXITCODE -ne 1 -or $message -notmatch 'Run compile\.bat first' -or (Test-Path $env:YIELDGRID_FIXTURE_LOG)) {
+              throw 'Missing classes did not prevent Java launch'
+            }
+            $classDir = Join-Path $fixture 'bin/yieldgrid/main'
+            New-Item -ItemType Directory -Path $classDir -Force | Out-Null
+            New-Item -ItemType File -Path (Join-Path $classDir 'Main.class') | Out-Null
+
+            $message = & $batch --no-pause | Out-String
+            if ($LASTEXITCODE -ne 1 -or $message -notmatch 'Missing Connector/J' -or (Test-Path $env:YIELDGRID_FIXTURE_LOG)) {
+              throw 'Missing driver did not prevent Java launch'
+            }
+            $lib = Join-Path $fixture 'lib'
+            New-Item -ItemType Directory -Path $lib | Out-Null
+            New-Item -ItemType File -Path (Join-Path $lib 'mysql-connector-j-9.2.0.jar') | Out-Null
+
+            $env:Path = "$env:SystemRoot\System32"
+            $message = & $batch --no-pause | Out-String
+            if ($LASTEXITCODE -ne 1 -or $message -notmatch 'Java was not found on PATH') {
+              throw 'Missing Java was not reported'
+            }
+            Write-Output 'Windows launch preflight rejects missing classes, driver, and Java.'
+
+            $env:Path = "$stub;$originalPath"
+            & $batch --no-pause
+            $code = $LASTEXITCODE
+            $expected = @($fixture, '-cp', 'bin;lib\mysql-connector-j-9.2.0.jar', 'yieldgrid.main.Main')
+            $actual = Get-Content -LiteralPath $env:YIELDGRID_FIXTURE_LOG
+            if ($code -ne 37 -or ($actual -join '|') -ne ($expected -join '|')) {
+              throw 'Launcher did not forward the app exit code or use the checkout classpath and directory'
+            }
+            $env:YIELDGRID_FIXTURE_EXIT = '0'
+            & $batch --no-pause
+            if ($LASTEXITCODE -ne 0) { throw 'Launcher did not return a successful app exit' }
+            Write-Output 'Windows launcher uses its checkout and forwards Java exit codes.'
+          } finally {
+            Pop-Location
+            $env:Path = $originalPath
+            Remove-Item Env:YIELDGRID_FIXTURE_LOG, Env:YIELDGRID_FIXTURE_EXIT -ErrorAction SilentlyContinue
             Remove-Item -LiteralPath $case -Recurse -Force
           }
