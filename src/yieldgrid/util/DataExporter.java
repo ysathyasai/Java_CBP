@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Locale;
 import yieldgrid.model.Order;
 import yieldgrid.model.OrderItem;
 import yieldgrid.model.User;
@@ -92,7 +93,7 @@ public class DataExporter {
                                 }
                             }
                         }
-                        writer.printf("%d,%d,\"%s\",%d,\"%s\",\"%s\",%.2f,\"%s\",\"%s\"%n",
+                        writer.printf(Locale.ROOT, "%d,%d,\"%s\",%d,\"%s\",\"%s\",%.2f,\"%s\",\"%s\"%n",
                                 o.getOrderId(),
                                 o.getCustomerId(),
                                 escapeCsvField(o.getCustomerName()),
