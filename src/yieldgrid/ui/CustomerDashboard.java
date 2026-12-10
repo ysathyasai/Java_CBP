@@ -118,7 +118,7 @@ public class CustomerDashboard extends JFrame implements DashboardActions {
             }
         });
 
-        cartPanel = new CartPanel(customer, new Runnable() {
+        cartPanel = new CartPanel(customer, this::updateCartBadge, new Runnable() {
             @Override
             public void run() {
                 updateCartBadge();
