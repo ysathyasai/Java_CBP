@@ -60,9 +60,13 @@ public class OrdersPanel extends JPanel {
     private final SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm");
 
     public OrdersPanel(User currentUser) {
+        this(currentUser, new OrderService());
+    }
+
+    public OrdersPanel(User currentUser, OrderService orderService) {
         this.currentUser = currentUser;
         this.isFarmer = currentUser instanceof Farmer;
-        this.orderService = new OrderService();
+        this.orderService = orderService;
         this.loadedOrders = new ArrayList<>();
         initializeUI();
         loadOrders();
@@ -189,7 +193,7 @@ public class OrdersPanel extends JPanel {
         ordersTable.getSelectionModel().addListSelectionListener(new ListSelectionListener() {
             @Override
             public void valueChanged(ListSelectionEvent e) {
-                if (!e.getValueIsAdjusting() && ordersTable.getSelectedRow() != -1) {
+                if (!e.getValueIsAdjusting()) {
                     displaySelectedOrderItems();
                 }
             }
@@ -221,8 +225,8 @@ public class OrdersPanel extends JPanel {
                 loadedOrders = orderService.getOrdersForCustomer(currentUser.getUserId());
             }
 
+            ordersTable.clearSelection();
             ordersModel.setRowCount(0);
-            itemsModel.setRowCount(0);
 
             for (Order order : loadedOrders) {
                 String otherParty = isFarmer ? order.getCustomerName() : order.getFarmerName();
@@ -238,10 +242,7 @@ public class OrdersPanel extends JPanel {
                 ordersModel.addRow(row);
             }
 
-            if (btnUpdateStatus != null) {
-                btnUpdateStatus.setEnabled(false);
-            }
-            selectedOrder = null;
+            resetOrderDetails();
 
         } catch (SQLException e) {
             JOptionPane.showMessageDialog(this, "Failed to load orders: " + e.getMessage(), "Database Error",
@@ -271,8 +272,21 @@ public class OrdersPanel extends JPanel {
 
             if (isFarmer && cmbStatus != null) {
                 cmbStatus.setSelectedItem(selectedOrder.getStatus());
+                cmbStatus.setEnabled(true);
                 btnUpdateStatus.setEnabled(true);
             }
+        } else {
+            resetOrderDetails();
+        }
+    }
+
+    private void resetOrderDetails() {
+        selectedOrder = null;
+        itemsModel.setRowCount(0);
+        if (cmbStatus != null) {
+            cmbStatus.setSelectedItem(null);
+            cmbStatus.setEnabled(false);
+            btnUpdateStatus.setEnabled(false);
         }
     }
 
