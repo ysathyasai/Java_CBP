@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JTable;
 import javax.swing.JTextField;
@@ -55,6 +56,7 @@ import yieldgrid.service.RevenueService;
 import yieldgrid.service.SessionManager;
 import yieldgrid.ui.CartPanel;
 import yieldgrid.ui.CropBrowsePanel;
+import yieldgrid.ui.OrdersPanel;
 import yieldgrid.util.CropSearch;
 import yieldgrid.util.DataExporter;
 import yieldgrid.util.InventoryAnalytics;
@@ -91,6 +93,7 @@ public class WorkflowVerificationTest {
         testMarketplaceSearchLocale();
         testMarketplaceDocumentEdits();
         testCartEditNotifications();
+        testOrderSelectionReset();
         testValidationAndExceptionHandling();
         testAccessControlRules();
         testPasswordHashingAndSecurity();
@@ -485,6 +488,53 @@ public class WorkflowVerificationTest {
             throw new AssertionError("Cart Swing verification interrupted", e);
         } catch (java.lang.reflect.InvocationTargetException e) {
             throw new AssertionError("Cart Swing verification failed", e.getCause());
+        }
+    }
+
+    private static void testOrderSelectionReset() {
+        Order first = new Order(2, 101, OrderStatus.PENDING);
+        first.addItem(new OrderItem(31, "Rice", 2, 12.0));
+        Order second = new Order(3, 101, OrderStatus.COMPLETED);
+        second.addItem(new OrderItem(32, "Peas", 3, 9.0));
+        OrderService orderFixture = new OrderService() {
+            @Override
+            public ArrayList<Order> getOrdersForFarmer(int farmerId) {
+                return new ArrayList<>(List.of(first, second));
+            }
+        };
+        try {
+            SwingUtilities.invokeAndWait(() -> {
+                OrdersPanel panel = new OrdersPanel(
+                        new Farmer(101, "Fixture Farmer", "fixture", "fixture", "Hyderabad"), orderFixture);
+                JTable orders = findComponent(panel, JTable.class, t -> "Order ID".equals(t.getColumnName(0)));
+                JTable items = findComponent(panel, JTable.class, t -> "Line Item ID".equals(t.getColumnName(0)));
+                JButton update = findComponent(panel, JButton.class, b -> "Update Status".equals(b.getText()));
+                JComboBox<?> status = findComponent(panel, JComboBox.class, c -> true);
+                assertTrue("Orders starts with no details or active status controls",
+                        orders.getRowCount() == 2 && items.getRowCount() == 0 && !update.isEnabled()
+                        && !status.isEnabled() && status.getSelectedItem() == null);
+                orders.setRowSelectionInterval(0, 0);
+                assertTrue("Orders selection shows matching details and enables controls",
+                        items.getRowCount() == 1 && "Rice".equals(items.getValueAt(0, 1)) && update.isEnabled()
+                        && status.isEnabled() && status.getSelectedItem() == OrderStatus.PENDING);
+                orders.clearSelection();
+                assertTrue("Orders deselection clears details and disables status controls",
+                        items.getRowCount() == 0 && !update.isEnabled() && !status.isEnabled()
+                        && status.getSelectedItem() == null);
+                orders.setRowSelectionInterval(1, 1);
+                assertTrue("Orders can select a different row after deselection",
+                        items.getRowCount() == 1 && "Peas".equals(items.getValueAt(0, 1)) && update.isEnabled()
+                        && status.getSelectedItem() == OrderStatus.COMPLETED);
+                panel.loadOrders();
+                assertTrue("Orders refresh restores the no-selection state",
+                        orders.getSelectedRow() == -1 && items.getRowCount() == 0 && !update.isEnabled()
+                        && !status.isEnabled() && status.getSelectedItem() == null);
+            });
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("Order selection test interrupted", e);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            throw new AssertionError("Order selection Swing verification failed", e.getCause());
         }
     }
 
