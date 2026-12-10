@@ -23,7 +23,7 @@
 
 **YieldGrid** is a desktop Direct-to-Consumer (D2C) farm-to-retail inventory management application engineered in pure **Java Swing** and backed by a relational **MySQL** database via Type-4 **JDBC**. 
 
-The application establishes a direct, transparent digital bridge between local agricultural producers (**Farmers**) and retail consumers (**Customers**), eliminating exploitative intermediary commissions. Farmers list crop batches, manage inventory levels, process customer orders, and track revenue. Customers browse fresh regional harvests, maintain interactive shopping carts, execute multi-item checkouts, and track live order fulfillment. Platform administrators (**Admins**) supervise user accounts, moderate listings, and monitor platform health.
+The application establishes a direct, transparent digital bridge between local agricultural producers (**Farmers**) and retail consumers (**Customers**), eliminating exploitative intermediary commissions. Farmers list crop batches, manage inventory levels, process customer orders, and track revenue. Customers browse available produce, manage shopping carts, check out across farmers, and view order fulfillment status. Platform administrators (**Admins**) supervise user accounts, moderate listings, and monitor platform health.
 
 Developed as an academic Course-Based Project (CBP) for **Object-Oriented Programming through Java (25PC1CS201)**, YieldGrid is structured to be clean, modular, and easy for students to explain during a project review or viva.
 
@@ -444,7 +444,7 @@ java -cp "C:\path\to\Java_CBP\bin;C:\path\to\Java_CBP\lib\mysql-connector-j-9.2.
 
 On Linux or macOS, use `:` instead of `;` between the two classpath entries. The live suite initializes demo tables and writes temporary test data. Never point it at a database containing real records. The suite validates the dedicated file before connecting and uses the same configuration for every test connection. It still fails if MySQL is unreachable or the selected schema is not `yieldgrid_test`.
 
-Checkout coverage includes partial stock, sold-out stock, hidden listings, and rollback when the second farmer's item becomes short of stock. It also checks that retry creates exactly one order per farmer.
+Checkout coverage includes partial stock, sold-out stock, hidden listings, and rollback when the second farmer's item becomes short of stock. The [checkout verification guide](CHECKOUT_VERIFICATION.md) walks through that failure, the retry, and what the checks cover.
 
 ---
 
@@ -453,7 +453,7 @@ Checkout coverage includes partial stock, sold-out stock, hidden listings, and r
 - **Password Cryptography:** Implements salted PBKDF2 with HMAC-SHA256 (`PBKDF2WithHmacSHA256`), 10,000 iterations, and a cryptographically secure 16-byte salt (`java.security.SecureRandom`). Backward-compatible legacy migration upgrades legacy passwords to salted PBKDF2 upon next successful login.
 - **SQL Injection Prevention:** 100% of database operations use `PreparedStatement` with typed parameter binding (`setString`, `setInt`, `setDouble`, `setBoolean`). No dynamic string concatenation in SQL queries.
 - **CSV Formula Injection Mitigation (CWE-1236):** `DataExporter.escapeCsvField()` prepends a single quotation mark (`'`) to any field starting with `=`, `+`, `-`, `@`, `\t`, or `\r`, preventing code execution when reports are opened in spreadsheet applications.
-- **Zero Hardcoded Credentials:** Database credentials reside in `config.properties`, which is excluded from version control via `.gitignore`. A clean template is provided in `config.example.properties`.
+- **Local configuration:** Use your own development database settings in `config.properties`, which is ignored by Git. The application includes classroom defaults and seeded demo accounts, so do not expose the demo setup publicly or reuse its defaults for real data.
 
 ---
 
